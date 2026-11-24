@@ -155,4 +155,18 @@ class AnalyticsAndKafkaAdminControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].groupId").value("recommendation-consumer-group"));
     }
+
+    @Test
+    void shouldHandleNullMessageTimeoutAndInvalidUpdatePartitionsSafely() throws Exception {
+        when(kafkaAdminService.listTopics()).thenThrow(new java.util.concurrent.TimeoutException());
+
+        mockMvc.perform(get("/api/v1/kafka/admin/topics"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.details").value("TimeoutException"));
+
+        mockMvc.perform(put("/api/v1/kafka/admin/topics/demo-topic")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"partitions\":0}"))
+                .andExpect(status().isBadRequest());
+    }
 }

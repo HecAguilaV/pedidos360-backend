@@ -36,7 +36,7 @@ public class KafkaAdminController {
             return ResponseEntity.ok(topics);
         } catch (Exception ex) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .body(Map.of("error", "No se pudieron listar los topicos Kafka", "details", ex.getMessage()));
+                    .body(Map.of("error", "No se pudieron listar los topicos Kafka", "details", safeErrorMessage(ex)));
         }
     }
 
@@ -59,14 +59,14 @@ public class KafkaAdminController {
             ));
         } catch (Exception ex) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                    .body(Map.of("error", "No se pudo crear el topico Kafka", "details", ex.getMessage()));
+                    .body(Map.of("error", "No se pudo crear el topico Kafka", "details", safeErrorMessage(ex)));
         }
     }
 
     @PutMapping("/topics/{name}")
     public ResponseEntity<?> updateTopic(
             @PathVariable("name") String name,
-            @RequestBody UpdateTopicRequest request) {
+            @Valid @RequestBody UpdateTopicRequest request) {
         String topicName = name.trim();
         if (topicName.startsWith("__")) {
             return ResponseEntity.badRequest()
@@ -85,7 +85,7 @@ public class KafkaAdminController {
             ));
         } catch (Exception ex) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                    .body(Map.of("error", "No se pudo actualizar el topico Kafka", "details", ex.getMessage()));
+                    .body(Map.of("error", "No se pudo actualizar el topico Kafka", "details", safeErrorMessage(ex)));
         }
     }
 
@@ -104,7 +104,7 @@ public class KafkaAdminController {
             ));
         } catch (Exception ex) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                    .body(Map.of("error", "No se pudo eliminar el topico Kafka", "details", ex.getMessage()));
+                    .body(Map.of("error", "No se pudo eliminar el topico Kafka", "details", safeErrorMessage(ex)));
         }
     }
 
@@ -115,8 +115,14 @@ public class KafkaAdminController {
             return ResponseEntity.ok(groups);
         } catch (Exception ex) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .body(Map.of("error", "No se pudieron inspeccionar los consumer groups", "details", ex.getMessage()));
+                    .body(Map.of("error", "No se pudieron inspeccionar los consumer groups", "details", safeErrorMessage(ex)));
         }
+    }
+
+    private static String safeErrorMessage(Exception ex) {
+        return (ex.getMessage() != null && !ex.getMessage().isBlank())
+                ? ex.getMessage()
+                : ex.getClass().getSimpleName();
     }
 
     public record CreateTopicRequest(

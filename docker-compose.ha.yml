@@ -3,7 +3,7 @@
 # 3 Zookeepers + 3 Kafka Brokers (RF=3) + Kafka-UI + 2-Node RabbitMQ Cluster
 # Usage:
 #   Full stack HA: docker compose -f docker-compose.yml -f docker-compose.ha.yml up -d
-#   Brokers only:  docker compose -f docker-compose.ha.yml up -d
+#   Brokers only:  docker compose -f docker-compose.yml -f docker-compose.ha.yml up -d rabbitmq rabbitmq-2 zookeeper zookeeper-2 zookeeper-3 kafka kafka-2 kafka-3 kafka-ui
 # ==============================================================================
 services:
   rabbitmq:
@@ -48,16 +48,17 @@ services:
       - /bin/sh
       - -c
       - |
+        set -e
         if [ ! -f /var/lib/rabbitmq/.cluster_joined ]; then
-          rabbitmq-server -detached
-          rabbitmqctl wait --timeout 45 /tmp/rabbitmq.pid
+          /usr/local/bin/docker-entrypoint.sh rabbitmq-server -detached
+          rabbitmqctl wait --timeout 60 /tmp/rabbitmq.pid
           rabbitmqctl stop_app
           rabbitmqctl reset
           rabbitmqctl join_cluster rabbit@rabbitmq
           rabbitmqctl stop /tmp/rabbitmq.pid
           touch /var/lib/rabbitmq/.cluster_joined
         fi
-        exec rabbitmq-server
+        exec /usr/local/bin/docker-entrypoint.sh rabbitmq-server
 
   zookeeper:
     image: confluentinc/cp-zookeeper:7.5.0
@@ -75,7 +76,7 @@ services:
       ZOOKEEPER_SERVERS: zookeeper:2888:3888;zookeeper-2:2888:3888;zookeeper-3:2888:3888
       KAFKA_HEAP_OPTS: "-Xms48m -Xmx64m"
     healthcheck:
-      test: ["CMD-SHELL", "echo ruok | nc -w 2 localhost 2181 | grep -q imok || echo srvr | nc -w 2 localhost 2181 | grep -q Mode"]
+      test: ["CMD-SHELL", "cub zk-ready localhost:2181 5"]
       interval: 10s
       timeout: 5s
       retries: 8
@@ -222,6 +223,28 @@ services:
       KAFKA_CLUSTERS_0_ZOOKEEPER: zookeeper:2181,zookeeper-2:2181,zookeeper-3:2181
       DYNAMIC_CONFIG_ENABLED: "true"
       JAVA_OPTS: "-Xms128m -Xmx224m"
+
+  analytics-recommendations-service:
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092,kafka-2:29093,kafka-3:29094
+      KAFKA_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR:-3}
+
+  pagos-service:
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092,kafka-2:29093,kafka-3:29094
+      KAFKA_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR:-3}
+
+  productos-service:
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092,kafka-2:29093,kafka-3:29094
+
+  carrito-service:
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092,kafka-2:29093,kafka-3:29094
+
+  pedidos-service:
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092,kafka-2:29093,kafka-3:29094
 
 volumes:
   rabbitmq_data:

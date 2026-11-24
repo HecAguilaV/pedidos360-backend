@@ -40,6 +40,7 @@ public class DynamoDbAnalyticsStore {
     private final DynamoDbTable<RecomendacionEntity> recommendationsTable;
     private final DynamoDbTable<AlertaFraudeEntity> fraudAlertsTable;
     private final AtomicBoolean connected = new AtomicBoolean(false);
+    private final AtomicBoolean tablesReady = new AtomicBoolean(false);
 
     @Value("${aws.dynamodb.endpoint:}")
     private String dynamoEndpoint;
@@ -57,11 +58,18 @@ public class DynamoDbAnalyticsStore {
             ensureTable(TABLE_INTERACTIONS, "clientId", ScalarAttributeType.S, "timestamp", ScalarAttributeType.N);
             ensureTable(TABLE_RECOMMENDATIONS, "clientId", ScalarAttributeType.S, "rankPosition", ScalarAttributeType.N);
             ensureTable(TABLE_FRAUD_ALERTS, "clientId", ScalarAttributeType.S, "timestamp", ScalarAttributeType.N);
+            tablesReady.set(true);
             connected.set(true);
             log.info("DynamoDB tables ready (endpoint={})", (dynamoEndpoint == null || dynamoEndpoint.isBlank()) ? "AWS" : dynamoEndpoint);
         } catch (Exception ex) {
             connected.set(false);
             log.warn("DynamoDB initialization deferred/unavailable (fallback cache remains active): {}", ex.getMessage());
+        }
+    }
+
+    private void ensureInitializedIfNeeded() {
+        if (!tablesReady.get()) {
+            initTables();
         }
     }
 
@@ -96,6 +104,7 @@ public class DynamoDbAnalyticsStore {
 
     public void saveInteraction(InteraccionEntity entity) {
         try {
+            ensureInitializedIfNeeded();
             interactionsTable.putItem(entity);
             connected.set(true);
         } catch (Exception ex) {
@@ -151,6 +160,7 @@ public class DynamoDbAnalyticsStore {
 
     public void saveFraudAlert(AlertaFraudeEntity entity) {
         try {
+            ensureInitializedIfNeeded();
             fraudAlertsTable.putItem(entity);
             connected.set(true);
         } catch (Exception ex) {

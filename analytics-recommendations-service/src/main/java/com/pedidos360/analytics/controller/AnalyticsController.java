@@ -97,7 +97,7 @@ public class AnalyticsController {
                     chosen[2],
                     action,
                     null,
-                    System.currentTimeMillis()
+                    startedAt + index
             );
             kafkaTemplate.send(interactionsTopic, userKey, dto);
         }

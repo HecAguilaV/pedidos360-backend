@@ -150,6 +150,9 @@ public class KafkaAdminService {
             long totalLag = 0;
             List<Map<String, Object>> partitionLagList = new ArrayList<>();
             for (Map.Entry<TopicPartition, OffsetAndMetadata> entry : committedOffsets.entrySet()) {
+                if (entry.getValue() == null) {
+                    continue;
+                }
                 TopicPartition tp = entry.getKey();
                 long currentOffset = entry.getValue().offset();
                 long logEndOffset = endOffsets.getOrDefault(tp, currentOffset);
