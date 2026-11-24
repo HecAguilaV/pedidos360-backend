@@ -152,7 +152,18 @@ public class AntifraudVelocityService {
             attemptWindows.remove(entityKey);
         }
 
-        Deque<Instant> window = attemptWindows.computeIfAbsent(entityKey, k -> new ConcurrentLinkedDeque<>());
+        Deque<Instant> window = attemptWindows.computeIfAbsent(entityKey, k -> {
+            Deque<Instant> hydrated = new ConcurrentLinkedDeque<>();
+            if (estado.getCantidadIntentos() > 0 && estado.getActualizadoEn() != null) {
+                Instant lastPersisted = estado.getActualizadoEn().atZone(clock.getZone()).toInstant();
+                if (!lastPersisted.isBefore(nowInstant.minusSeconds(windowSeconds))) {
+                    for (int i = 0; i < estado.getCantidadIntentos(); i++) {
+                        hydrated.addLast(lastPersisted);
+                    }
+                }
+            }
+            return hydrated;
+        });
         Instant cutoff = nowInstant.minusSeconds(windowSeconds);
         while (!window.isEmpty() && window.peekFirst().isBefore(cutoff)) {
             window.pollFirst();

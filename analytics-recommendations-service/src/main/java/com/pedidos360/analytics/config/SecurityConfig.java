@@ -16,9 +16,9 @@ import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
+import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
@@ -111,7 +111,7 @@ public class SecurityConfig {
         return token -> {
             String tokenIssuer = extractIssuerClaim(token);
             if (tokenIssuer == null || tokenIssuer.isBlank()) {
-                throw new JwtException("Missing iss claim");
+                throw new BadJwtException("Missing iss claim");
             }
             if (configuredCognitoDecoder != null && tokenIssuer.equalsIgnoreCase(cognitoIssuer.trim())) {
                 return configuredCognitoDecoder.decode(token);
@@ -119,7 +119,7 @@ public class SecurityConfig {
             if (azureDecoder != null && tokenIssuer.equalsIgnoreCase(azureIssuer.trim())) {
                 return azureDecoder.decode(token);
             }
-            throw new JwtException("Untrusted token issuer: " + tokenIssuer);
+            throw new BadJwtException("Untrusted token issuer: " + tokenIssuer);
         };
     }
 

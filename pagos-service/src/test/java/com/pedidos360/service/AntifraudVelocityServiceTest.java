@@ -143,6 +143,36 @@ class AntifraudVelocityServiceTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test
+    void shouldRehydrateActiveWindowFromDatabaseAfterServiceRestartAndRespectExact10sBoundary() {
+        String card = "4051 1111 2222 3333";
+
+        // 3 attempts before simulated container restart (saved into `store` backing `estadoRepository`)
+        service.checkAndRecordAttempt("u@duoc.cl", card, 1L, new BigDecimal("1000"), "WEBPAY_PLUS");
+        clock.advanceSeconds(2);
+        service.checkAndRecordAttempt("u@duoc.cl", card, 2L, new BigDecimal("1000"), "WEBPAY_PLUS");
+        clock.advanceSeconds(2);
+        AntifraudDecision third = service.checkAndRecordAttempt("u@duoc.cl", card, 3L, new BigDecimal("1000"), "WEBPAY_PLUS");
+        assertThat(third.blocked()).isFalse();
+
+        // Simulate JVM/container restart (fresh AntifraudVelocityService with empty in-memory attemptWindows, same DB)
+        AntifraudVelocityService restartedService = new AntifraudVelocityService(estadoRepository, alertaRepository, kafkaTemplate, clock);
+        clock.advanceSeconds(3);
+        AntifraudDecision fourthAfterRestart = restartedService.checkAndRecordAttempt("u@duoc.cl", card, 4L, new BigDecimal("1000"), "WEBPAY_PLUS");
+        assertThat(fourthAfterRestart.blocked()).isTrue();
+        assertThat(fourthAfterRestart.attemptCount()).isEqualTo(4);
+
+        // Exact boundary check on a second card: 3 attempts at t=0, then 4th at t=11s -> first 3 evicted, allowed!
+        String boundaryCard = "4051 9999 8888 7777";
+        restartedService.checkAndRecordAttempt("u@duoc.cl", boundaryCard, 10L, new BigDecimal("1000"), "WEBPAY_PLUS");
+        restartedService.checkAndRecordAttempt("u@duoc.cl", boundaryCard, 11L, new BigDecimal("1000"), "WEBPAY_PLUS");
+        restartedService.checkAndRecordAttempt("u@duoc.cl", boundaryCard, 12L, new BigDecimal("1000"), "WEBPAY_PLUS");
+        clock.advanceSeconds(11);
+        AntifraudDecision afterWindow = restartedService.checkAndRecordAttempt("u@duoc.cl", boundaryCard, 13L, new BigDecimal("1000"), "WEBPAY_PLUS");
+        assertThat(afterWindow.blocked()).isFalse();
+        assertThat(afterWindow.attemptCount()).isEqualTo(1);
+    }
+
     private static final class MutableClock extends Clock {
         private Instant current;
 

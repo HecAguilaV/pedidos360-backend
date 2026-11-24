@@ -25,11 +25,13 @@ import software.amazon.awssdk.services.dynamodb.model.ScalarAttributeType;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 @Repository
 public class DynamoDbAnalyticsStore {
 
     private static final Logger log = LoggerFactory.getLogger(DynamoDbAnalyticsStore.class);
+    private static final long COOLDOWN_MS = 15_000L;
 
     public static final String TABLE_INTERACTIONS = "Pedidos360_Interacciones";
     public static final String TABLE_RECOMMENDATIONS = "Pedidos360_Recomendaciones";
@@ -41,6 +43,7 @@ public class DynamoDbAnalyticsStore {
     private final DynamoDbTable<AlertaFraudeEntity> fraudAlertsTable;
     private final AtomicBoolean connected = new AtomicBoolean(false);
     private final AtomicBoolean tablesReady = new AtomicBoolean(false);
+    private final AtomicLong retryAfterEpochMs = new AtomicLong(0L);
 
     @Value("${aws.dynamodb.endpoint:}")
     private String dynamoEndpoint;
@@ -54,23 +57,41 @@ public class DynamoDbAnalyticsStore {
 
     @PostConstruct
     public void initTables() {
+        if (isCoolingDown()) {
+            return;
+        }
         try {
             ensureTable(TABLE_INTERACTIONS, "clientId", ScalarAttributeType.S, "timestamp", ScalarAttributeType.N);
             ensureTable(TABLE_RECOMMENDATIONS, "clientId", ScalarAttributeType.S, "rankPosition", ScalarAttributeType.N);
             ensureTable(TABLE_FRAUD_ALERTS, "clientId", ScalarAttributeType.S, "timestamp", ScalarAttributeType.N);
             tablesReady.set(true);
             connected.set(true);
+            retryAfterEpochMs.set(0L);
             log.info("DynamoDB tables ready (endpoint={})", (dynamoEndpoint == null || dynamoEndpoint.isBlank()) ? "AWS" : dynamoEndpoint);
         } catch (Exception ex) {
-            connected.set(false);
+            markUnavailable("initTables", ex);
             log.warn("DynamoDB initialization deferred/unavailable (fallback cache remains active): {}", ex.getMessage());
         }
     }
 
-    private void ensureInitializedIfNeeded() {
+    private boolean ensureAvailableAndInitialized() {
+        if (isCoolingDown()) {
+            return false;
+        }
         if (!tablesReady.get()) {
             initTables();
         }
+        return tablesReady.get() && !isCoolingDown();
+    }
+
+    private boolean isCoolingDown() {
+        return System.currentTimeMillis() < retryAfterEpochMs.get();
+    }
+
+    private void markUnavailable(String operation, Exception ex) {
+        connected.set(false);
+        retryAfterEpochMs.set(System.currentTimeMillis() + COOLDOWN_MS);
+        log.debug("DynamoDB {} unavailable, entering {}ms fallback cooldown: {}", operation, COOLDOWN_MS, ex.getMessage());
     }
 
     private void ensureTable(
@@ -103,30 +124,36 @@ public class DynamoDbAnalyticsStore {
     }
 
     public void saveInteraction(InteraccionEntity entity) {
+        if (!ensureAvailableAndInitialized()) {
+            return;
+        }
         try {
-            ensureInitializedIfNeeded();
             interactionsTable.putItem(entity);
             connected.set(true);
         } catch (Exception ex) {
-            connected.set(false);
-            log.debug("DynamoDB put interaction skipped ({}): {}", TABLE_INTERACTIONS, ex.getMessage());
+            markUnavailable("saveInteraction", ex);
         }
     }
 
     public List<InteraccionEntity> findInteractionsByClient(String clientId) {
+        if (!ensureAvailableAndInitialized()) {
+            return List.of();
+        }
         try {
             QueryConditional conditional = QueryConditional.keyEqualTo(Key.builder().partitionValue(clientId).build());
             List<InteraccionEntity> result = interactionsTable.query(conditional).items().stream().toList();
             connected.set(true);
             return result;
         } catch (Exception ex) {
-            connected.set(false);
-            log.debug("DynamoDB query interactions skipped: {}", ex.getMessage());
+            markUnavailable("findInteractionsByClient", ex);
             return List.of();
         }
     }
 
     public void replaceRecommendations(String clientId, List<RecomendacionEntity> topRecommendations) {
+        if (!ensureAvailableAndInitialized()) {
+            return;
+        }
         try {
             QueryConditional conditional = QueryConditional.keyEqualTo(Key.builder().partitionValue(clientId).build());
             for (RecomendacionEntity existing : recommendationsTable.query(conditional).items()) {
@@ -140,32 +167,34 @@ public class DynamoDbAnalyticsStore {
             }
             connected.set(true);
         } catch (Exception ex) {
-            connected.set(false);
-            log.debug("DynamoDB replace recommendations skipped: {}", ex.getMessage());
+            markUnavailable("replaceRecommendations", ex);
         }
     }
 
     public List<RecomendacionEntity> findRecommendationsByClient(String clientId) {
+        if (!ensureAvailableAndInitialized()) {
+            return List.of();
+        }
         try {
             QueryConditional conditional = QueryConditional.keyEqualTo(Key.builder().partitionValue(clientId).build());
             List<RecomendacionEntity> result = recommendationsTable.query(conditional).items().stream().toList();
             connected.set(true);
             return result;
         } catch (Exception ex) {
-            connected.set(false);
-            log.debug("DynamoDB query recommendations skipped: {}", ex.getMessage());
+            markUnavailable("findRecommendationsByClient", ex);
             return List.of();
         }
     }
 
     public void saveFraudAlert(AlertaFraudeEntity entity) {
+        if (!ensureAvailableAndInitialized()) {
+            return;
+        }
         try {
-            ensureInitializedIfNeeded();
             fraudAlertsTable.putItem(entity);
             connected.set(true);
         } catch (Exception ex) {
-            connected.set(false);
-            log.debug("DynamoDB put fraud alert skipped: {}", ex.getMessage());
+            markUnavailable("saveFraudAlert", ex);
         }
     }
 }

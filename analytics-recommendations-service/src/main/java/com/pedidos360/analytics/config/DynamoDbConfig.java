@@ -8,12 +8,15 @@ import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
+import software.amazon.awssdk.core.retry.RetryPolicy;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbEnhancedClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClientBuilder;
 
 import java.net.URI;
+import java.time.Duration;
 
 @Configuration
 public class DynamoDbConfig {
@@ -35,8 +38,15 @@ public class DynamoDbConfig {
 
     @Bean
     public DynamoDbClient dynamoDbClient() {
+        ClientOverrideConfiguration clientConfig = ClientOverrideConfiguration.builder()
+                .apiCallAttemptTimeout(Duration.ofMillis(1500))
+                .apiCallTimeout(Duration.ofSeconds(2))
+                .retryPolicy(RetryPolicy.none())
+                .build();
+
         DynamoDbClientBuilder builder = DynamoDbClient.builder()
-                .region(Region.of(awsRegion));
+                .region(Region.of(awsRegion))
+                .overrideConfiguration(clientConfig);
 
         if (dynamoEndpoint != null && !dynamoEndpoint.isBlank()) {
             builder.endpointOverride(URI.create(dynamoEndpoint.trim()));
