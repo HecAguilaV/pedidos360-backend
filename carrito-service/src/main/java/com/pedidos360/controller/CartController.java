@@ -7,9 +7,11 @@ import com.pedidos360.controller.dto.UpdateCartItemRequest;
 import com.pedidos360.domain.CartItem;
 import com.pedidos360.repository.CartItemRepository;
 import com.pedidos360.security.CurrentUserService;
+import com.pedidos360.service.ClickstreamEventPublisher;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.transaction.Transactional;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -24,10 +26,20 @@ public class CartController {
 
     private final CartItemRepository repository;
     private final CurrentUserService currentUserService;
+    private final ClickstreamEventPublisher clickstreamPublisher;
 
-    public CartController(CartItemRepository repository, CurrentUserService currentUserService) {
+    @Autowired
+    public CartController(
+            CartItemRepository repository,
+            CurrentUserService currentUserService,
+            ClickstreamEventPublisher clickstreamPublisher) {
         this.repository = repository;
         this.currentUserService = currentUserService;
+        this.clickstreamPublisher = clickstreamPublisher;
+    }
+
+    public CartController(CartItemRepository repository, CurrentUserService currentUserService) {
+        this(repository, currentUserService, null);
     }
 
     @GetMapping
@@ -67,6 +79,10 @@ public class CartController {
                 return repository.save(newItem);
             });
 
+        if (clickstreamPublisher != null) {
+            clickstreamPublisher.publishCartInteraction(userId, item.getProductCode(), item.getProductName());
+        }
+
         return ResponseEntity.status(HttpStatus.CREATED).body(CartItemResponse.from(item));
     }
 
@@ -82,8 +98,13 @@ public class CartController {
         CartItem item = repository.findByIdAndUserId(id, userId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Item no encontrado en el carrito"));
 
+        int previousQty = item.getQuantity() != null ? item.getQuantity() : 0;
         item.setQuantity(body.quantity());
         CartItem saved = repository.save(item);
+
+        if (clickstreamPublisher != null && body.quantity() > previousQty) {
+            clickstreamPublisher.publishCartInteraction(userId, saved.getProductCode(), saved.getProductName());
+        }
 
         return ResponseEntity.ok(CartItemResponse.from(saved));
     }

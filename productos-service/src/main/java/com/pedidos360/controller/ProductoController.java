@@ -1,29 +1,42 @@
 package com.pedidos360.controller;
 
 import com.pedidos360.model.Producto;
+import com.pedidos360.service.ClickstreamEventPublisher;
 import com.pedidos360.service.ProductoService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
-import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/productos")
 public class ProductoController {
 
     private final ProductoService productoService;
+    private final ClickstreamEventPublisher clickstreamPublisher;
+
+    @Autowired
+    public ProductoController(ProductoService productoService, ClickstreamEventPublisher clickstreamPublisher) {
+        this.productoService = productoService;
+        this.clickstreamPublisher = clickstreamPublisher;
+    }
 
     public ProductoController(ProductoService productoService) {
-        this.productoService = productoService;
+        this(productoService, null);
     }
 
     @GetMapping
@@ -32,9 +45,41 @@ public class ProductoController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<Producto> getById(@PathVariable Long id) {
+    public ResponseEntity<Producto> getById(
+            @PathVariable Long id,
+            @RequestParam(name = "userId", required = false) String userIdParam,
+            Authentication authentication,
+            HttpServletRequest request) {
         return productoService.findById(id)
-                .map(ResponseEntity::ok)
+                .map(producto -> {
+                    if (clickstreamPublisher != null) {
+                        String clientId = resolveClientId(userIdParam, authentication, request);
+                        clickstreamPublisher.publishProductView(clientId, producto);
+                    }
+                    return ResponseEntity.ok(producto);
+                })
+                .orElse(ResponseEntity.notFound().build());
+    }
+
+    @PostMapping("/{id}/vista")
+    public ResponseEntity<Map<String, Object>> recordProductView(
+            @PathVariable Long id,
+            @RequestParam(name = "userId", required = false) String userIdParam,
+            Authentication authentication,
+            HttpServletRequest request) {
+        return productoService.findById(id)
+                .map(producto -> {
+                    String clientId = resolveClientId(userIdParam, authentication, request);
+                    if (clickstreamPublisher != null) {
+                        clickstreamPublisher.publishProductView(clientId, producto);
+                    }
+                    return ResponseEntity.accepted().body(Map.<String, Object>of(
+                            "status", "VIEW_PUBLISHED",
+                            "productId", id,
+                            "codigo", producto.getCodigo() != null ? producto.getCodigo() : "",
+                            "clientId", clientId
+                    ));
+                })
                 .orElse(ResponseEntity.notFound().build());
     }
 
@@ -50,5 +95,31 @@ public class ProductoController {
             return ResponseEntity.noContent().build();
         }
         return ResponseEntity.notFound().build();
+    }
+
+    private static String resolveClientId(String userIdParam, Authentication auth, HttpServletRequest request) {
+        if (auth instanceof JwtAuthenticationToken jwtAuth) {
+            var claims = jwtAuth.getToken().getClaims();
+            for (String key : List.of("preferred_username", "email", "oid", "sub")) {
+                Object val = claims.get(key);
+                if (val instanceof String s && !s.isBlank()) {
+                    return s.trim();
+                }
+            }
+        }
+        if (request != null) {
+            String headerUser = request.getHeader("X-User-Id");
+            if (headerUser != null && !headerUser.isBlank()) {
+                return headerUser.trim();
+            }
+            String demoUser = request.getHeader("X-Demo-User");
+            if (demoUser != null && !demoUser.isBlank()) {
+                return demoUser.trim();
+            }
+        }
+        if (userIdParam != null && !userIdParam.isBlank()) {
+            return userIdParam.trim();
+        }
+        return "guest";
     }
 }

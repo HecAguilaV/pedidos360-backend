@@ -87,6 +87,7 @@ public class SecurityConfig {
                 .requestMatchers("/actuator/health", "/error").permitAll()
                 .requestMatchers("/api/v1/productos/ops/**").hasAnyRole("Administrador", "ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/v1/productos/**").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/productos/*/vista").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/productos/**").hasAnyRole("Administrador", "ADMIN")
                 .requestMatchers(HttpMethod.PUT, "/api/v1/productos/**").hasAnyRole("Administrador", "ADMIN")
                 .requestMatchers(HttpMethod.DELETE, "/api/v1/productos/**").hasAnyRole("Administrador", "ADMIN")

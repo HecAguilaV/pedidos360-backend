@@ -5,6 +5,7 @@ import com.pedidos360.model.Pedido;
 import com.pedidos360.repository.PedidoRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -22,10 +23,20 @@ public class PedidoService {
 
     private final PedidoRepository pedidoRepository;
     private final OrderEventPublisher orderEventPublisher;
+    private final ClickstreamEventPublisher clickstreamPublisher;
 
-    public PedidoService(PedidoRepository pedidoRepository, OrderEventPublisher orderEventPublisher) {
+    @Autowired
+    public PedidoService(
+            PedidoRepository pedidoRepository,
+            OrderEventPublisher orderEventPublisher,
+            ClickstreamEventPublisher clickstreamPublisher) {
         this.pedidoRepository = pedidoRepository;
         this.orderEventPublisher = orderEventPublisher;
+        this.clickstreamPublisher = clickstreamPublisher;
+    }
+
+    public PedidoService(PedidoRepository pedidoRepository, OrderEventPublisher orderEventPublisher) {
+        this(pedidoRepository, orderEventPublisher, null);
     }
 
     @Transactional(readOnly = true)
@@ -56,9 +67,13 @@ public class PedidoService {
         pedido.setId(null);
         Pedido saved = pedidoRepository.save(pedido);
 
-        String email = saved.getClienteEmail() != null && !saved.getClienteEmail().isBlank()
-            ? saved.getClienteEmail()
+        boolean hasExplicitEmail = saved.getClienteEmail() != null && !saved.getClienteEmail().isBlank();
+        String email = hasExplicitEmail
+            ? saved.getClienteEmail().trim()
             : "cliente@pedidos360.cl";
+        String clickstreamClient = hasExplicitEmail
+            ? saved.getClienteEmail().trim()
+            : (saved.getCliente() != null && !saved.getCliente().isBlank() ? saved.getCliente().trim() : email);
 
         OrdenCreadaEvent event = new OrdenCreadaEvent(
             saved.getId(),
@@ -69,6 +84,17 @@ public class PedidoService {
             items != null && !items.isEmpty() ? items : List.of(),
             saved.getFecha() != null ? saved.getFecha() : LocalDateTime.now()
         );
+        OrdenCreadaEvent clickstreamOrderEvent = hasExplicitEmail
+            ? event
+            : new OrdenCreadaEvent(
+                event.orderId(),
+                event.cliente(),
+                clickstreamClient,
+                event.total(),
+                event.estado(),
+                event.items(),
+                event.fecha()
+            );
 
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -80,10 +106,16 @@ public class PedidoService {
                         log.error("Orden #{} ya confirmada en BD, pero fallo la publicacion post-commit de 'orden.creada': {}",
                                 saved.getId(), e.getMessage(), e);
                     }
+                    if (clickstreamPublisher != null) {
+                        clickstreamPublisher.publishOrderPurchases(clickstreamOrderEvent);
+                    }
                 }
             });
         } else {
             orderEventPublisher.publishOrderCreated(event);
+            if (clickstreamPublisher != null) {
+                clickstreamPublisher.publishOrderPurchases(clickstreamOrderEvent);
+            }
         }
 
         return saved;

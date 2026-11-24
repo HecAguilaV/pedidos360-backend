@@ -21,6 +21,13 @@ spring:
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USERNAME:guest}
     password: ${RABBITMQ_PASSWORD:guest}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+
+pedidos360:
+  kafka:
+    topics:
+      interactions: ${KAFKA_TOPIC_INTERACTIONS:interacciones-user}
 
 server:
   port: 8083

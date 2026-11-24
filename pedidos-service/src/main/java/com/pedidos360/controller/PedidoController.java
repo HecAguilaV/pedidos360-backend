@@ -2,8 +2,11 @@ package com.pedidos360.controller;
 
 import com.pedidos360.model.Pedido;
 import com.pedidos360.service.PedidoService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -38,9 +41,22 @@ public class PedidoController {
     }
 
     @PostMapping
-    public ResponseEntity<Pedido> create(@Valid @RequestBody Pedido pedido) {
+    public ResponseEntity<Pedido> create(
+            @Valid @RequestBody Pedido pedido,
+            Authentication authentication,
+            HttpServletRequest request) {
+        if (pedido.getClienteEmail() == null || pedido.getClienteEmail().isBlank()) {
+            String resolvedClient = resolveClientIdentifier(authentication, request);
+            if (resolvedClient != null) {
+                pedido.setClienteEmail(resolvedClient);
+            }
+        }
         Pedido created = pedidoService.create(pedido);
         return ResponseEntity.created(URI.create("/api/v1/pedidos/" + created.getId())).body(created);
+    }
+
+    public ResponseEntity<Pedido> create(Pedido pedido) {
+        return create(pedido, null, null);
     }
 
     @DeleteMapping("/{id}")
@@ -49,5 +65,28 @@ public class PedidoController {
             return ResponseEntity.noContent().build();
         }
         return ResponseEntity.notFound().build();
+    }
+
+    private static String resolveClientIdentifier(Authentication auth, HttpServletRequest request) {
+        if (auth instanceof JwtAuthenticationToken jwtAuth) {
+            var claims = jwtAuth.getToken().getClaims();
+            for (String key : List.of("preferred_username", "email", "oid", "sub")) {
+                Object val = claims.get(key);
+                if (val instanceof String s && !s.isBlank()) {
+                    return s.trim();
+                }
+            }
+        }
+        if (request != null) {
+            String headerUser = request.getHeader("X-User-Id");
+            if (headerUser != null && !headerUser.isBlank()) {
+                return headerUser.trim();
+            }
+            String demoUser = request.getHeader("X-Demo-User");
+            if (demoUser != null && !demoUser.isBlank()) {
+                return demoUser.trim();
+            }
+        }
+        return null;
     }
 }
