@@ -4,10 +4,12 @@ import com.pedidos360.controller.dto.ProcesarPagoRequest;
 import com.pedidos360.domain.Pago;
 import com.pedidos360.event.PagoProcesadoEvent;
 import com.pedidos360.repository.PagoRepository;
+import com.pedidos360.service.AntifraudVelocityService;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -27,6 +29,7 @@ public class PagoController {
 
     private final PagoRepository pagoRepository;
     private final RabbitTemplate rabbitTemplate;
+    private final AntifraudVelocityService antifraudService;
 
     @Value("${rabbitmq.exchange.orders:orders.exchange}")
     private String ordersExchange = "orders.exchange";
@@ -37,9 +40,18 @@ public class PagoController {
     @Value("${rabbitmq.routing.payment-processed:pago.procesado}")
     private String paymentProcessedRoutingKey = "pago.procesado";
 
-    public PagoController(PagoRepository pagoRepository, RabbitTemplate rabbitTemplate) {
+    @Autowired
+    public PagoController(
+            PagoRepository pagoRepository,
+            RabbitTemplate rabbitTemplate,
+            AntifraudVelocityService antifraudService) {
         this.pagoRepository = pagoRepository;
         this.rabbitTemplate = rabbitTemplate;
+        this.antifraudService = antifraudService;
+    }
+
+    public PagoController(PagoRepository pagoRepository, RabbitTemplate rabbitTemplate) {
+        this(pagoRepository, rabbitTemplate, null);
     }
 
     @GetMapping
@@ -63,7 +75,28 @@ public class PagoController {
 
     @PostMapping("/procesar")
     @Transactional
-    public ResponseEntity<Pago> procesarPagoManual(@Valid @RequestBody ProcesarPagoRequest request) {
+    public ResponseEntity<?> procesarPagoManual(@Valid @RequestBody ProcesarPagoRequest request) {
+        if (antifraudService != null && request.numeroTarjeta() != null && !request.numeroTarjeta().isBlank()) {
+            var decision = antifraudService.checkAndRecordAttempt(
+                    request.cliente(),
+                    request.numeroTarjeta(),
+                    request.orderId(),
+                    request.monto(),
+                    "MANUAL_CARD"
+            );
+            if (decision.blocked()) {
+                return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(Map.of(
+                        "error", "BLOQUEADO_ANTIFRAUDE",
+                        "blocked", true,
+                        "message", decision.message(),
+                        "entityKey", decision.entityKey(),
+                        "cardMasked", decision.cardMasked(),
+                        "attemptCount", decision.attemptCount(),
+                        "blockedUntil", String.valueOf(decision.blockedUntil())
+                ));
+            }
+        }
+
         var existente = pagoRepository.findByOrderId(request.orderId());
         if (existente.isPresent()) {
             log.info("[PAGOS] Solicitud manual idempotente: la orden #{} ya posee pago registrado.", request.orderId());

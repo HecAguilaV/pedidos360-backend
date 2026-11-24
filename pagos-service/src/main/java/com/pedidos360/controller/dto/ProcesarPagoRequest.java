@@ -16,5 +16,11 @@ public record ProcesarPagoRequest(
         @DecimalMin(value = "0.01", message = "El monto debe ser positivo")
         BigDecimal monto,
 
-        String metodoPago
-) {}
+        String metodoPago,
+
+        String numeroTarjeta
+) {
+    public ProcesarPagoRequest(Long orderId, String cliente, BigDecimal monto, String metodoPago) {
+        this(orderId, cliente, monto, metodoPago, null);
+    }
+}

@@ -20,7 +20,7 @@ public class Pago {
     private Long orderId;
 
     @NotBlank(message = "El ID de transacción es obligatorio")
-    @Column(name = "transaccion_id", nullable = false, unique = true, length = 60)
+    @Column(name = "transaccion_id", nullable = false, unique = true, length = 120)
     private String transaccionId;
 
     @NotBlank(message = "El cliente es obligatorio")
@@ -33,7 +33,7 @@ public class Pago {
     private BigDecimal monto;
 
     @Column(nullable = false, length = 10)
-    private String moneda = "USD";
+    private String moneda = "CLP";
 
     @Column(name = "metodo_pago", nullable = false, length = 50)
     private String metodoPago;

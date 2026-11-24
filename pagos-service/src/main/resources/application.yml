@@ -23,6 +23,8 @@ spring:
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USERNAME:guest}
     password: ${RABBITMQ_PASSWORD:guest}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
   security:
     oauth2:
       resourceserver:
@@ -38,6 +40,24 @@ rabbitmq:
   routing:
     order-created: orden.creada
     payment-processed: pago.procesado
+
+pedidos360:
+  kafka:
+    partitions: ${KAFKA_TOPIC_PARTITIONS:3}
+    replication-factor: ${KAFKA_REPLICATION_FACTOR:1}
+    retention-ms: ${KAFKA_RETENTION_MS:900000}
+    topics:
+      payment-attempts: payment-attempts
+      fraud-alerts: fraud-alerts
+
+webpay:
+  commerce-code: ${WEBPAY_COMMERCE_CODE:597055555532}
+  return-url: ${WEBPAY_RETURN_URL:http://localhost:8080/pedidos}
+
+antifraud:
+  max-attempts: ${ANTIFRAUD_MAX_ATTEMPTS:3}
+  window-seconds: ${ANTIFRAUD_WINDOW_SECONDS:10}
+  block-minutes: ${ANTIFRAUD_BLOCK_MINUTES:30}
 
 management:
   endpoints:
