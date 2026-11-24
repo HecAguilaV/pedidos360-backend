@@ -84,7 +84,7 @@ public class SecurityConfig {
             .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/actuator/health", "/error").permitAll()
-                .requestMatchers("/api/v1/pagos/ops/**", "/api/v1/pagos/antifraude/desbloquear/**").hasAnyRole("Administrador", "ADMIN")
+                .requestMatchers("/api/v1/pagos/ops/**", "/api/v1/pagos/antifraude/alertas", "/api/v1/pagos/antifraude/estados", "/api/v1/pagos/antifraude/desbloquear/**").hasAnyRole("Administrador", "ADMIN")
                 .anyRequest().authenticated()
             )
             .oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())));

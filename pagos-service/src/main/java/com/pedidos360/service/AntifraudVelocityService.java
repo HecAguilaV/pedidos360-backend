@@ -204,7 +204,13 @@ public class AntifraudVelocityService {
     }
 
     public synchronized void resetOnSuccessfulPayment(String clientId, String cardNumber) {
-        String entityKey = buildEntityKey(clientId, cardNumber);
+        resetByEntityKey(buildEntityKey(clientId, cardNumber));
+    }
+
+    public synchronized void resetByEntityKey(String entityKey) {
+        if (entityKey == null || entityKey.isBlank()) {
+            return;
+        }
         attemptWindows.remove(entityKey);
         estadoRepository.findById(entityKey).ifPresent(estado -> {
             estado.setCantidadIntentos(0);

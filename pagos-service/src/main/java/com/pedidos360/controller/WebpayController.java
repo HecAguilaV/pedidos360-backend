@@ -55,6 +55,14 @@ public class WebpayController {
                 return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                         .body(buildBlockedBody(outcome.antifraudDecision()));
             }
+            if (outcome.alreadyPaid()) {
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                        "status", "ALREADY_PAID",
+                        "message", "La orden #" + request.orderId() + " ya fue pagada y aprobada por Webpay Plus",
+                        "orderId", request.orderId(),
+                        "token", outcome.token() != null ? outcome.token() : ""
+                ));
+            }
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("status", "INITIATED");
             body.put("url", outcome.url());
