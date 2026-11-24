@@ -6,10 +6,12 @@ import org.springframework.amqp.core.DirectExchange;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.QueueBuilder;
 import org.springframework.amqp.core.TopicExchange;
+import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
 import org.springframework.amqp.support.converter.MessageConverter;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -20,7 +22,9 @@ public class RabbitMQConfig {
     public static final String ROUTING_KEY_ORDER_CREATED = "orden.creada";
 
     public static final String PAYMENTS_DIRECT_EXCHANGE = "payments.direct.exchange";
+    public static final String PAYMENTS_DLX = "payments.dlx";
     public static final String QUEUE_ORDER_PAYMENT_CONFIRMED = "order-payment-confirmed";
+    public static final String QUEUE_ORDER_PAYMENT_CONFIRMED_DLQ = "order-payment-confirmed.dlq";
     public static final String ROUTING_KEY_PAYMENT_PROCESSED = "pago.procesado";
 
     @Bean
@@ -34,13 +38,39 @@ public class RabbitMQConfig {
     }
 
     @Bean
-    public Queue orderPaymentConfirmedQueue() {
-        return QueueBuilder.durable(QUEUE_ORDER_PAYMENT_CONFIRMED).build();
+    public DirectExchange paymentsDlx() {
+        return new DirectExchange(PAYMENTS_DLX, true, false);
     }
 
     @Bean
-    public Binding orderPaymentConfirmedBinding(Queue orderPaymentConfirmedQueue, DirectExchange paymentsDirectExchange) {
-        return BindingBuilder.bind(orderPaymentConfirmedQueue).to(paymentsDirectExchange).with(ROUTING_KEY_PAYMENT_PROCESSED);
+    public Queue orderPaymentConfirmedQueue() {
+        return QueueBuilder.durable(QUEUE_ORDER_PAYMENT_CONFIRMED)
+                .deadLetterExchange(PAYMENTS_DLX)
+                .deadLetterRoutingKey(QUEUE_ORDER_PAYMENT_CONFIRMED_DLQ)
+                .build();
+    }
+
+    @Bean
+    public Queue orderPaymentConfirmedDlq() {
+        return QueueBuilder.durable(QUEUE_ORDER_PAYMENT_CONFIRMED_DLQ).build();
+    }
+
+    @Bean
+    public Binding orderPaymentConfirmedBinding(
+            @Qualifier("orderPaymentConfirmedQueue") Queue orderPaymentConfirmedQueue,
+            @Qualifier("paymentsDirectExchange") DirectExchange paymentsDirectExchange) {
+        return BindingBuilder.bind(orderPaymentConfirmedQueue)
+                .to(paymentsDirectExchange)
+                .with(ROUTING_KEY_PAYMENT_PROCESSED);
+    }
+
+    @Bean
+    public Binding orderPaymentConfirmedDlqBinding(
+            @Qualifier("orderPaymentConfirmedDlq") Queue orderPaymentConfirmedDlq,
+            @Qualifier("paymentsDlx") DirectExchange paymentsDlx) {
+        return BindingBuilder.bind(orderPaymentConfirmedDlq)
+                .to(paymentsDlx)
+                .with(QUEUE_ORDER_PAYMENT_CONFIRMED_DLQ);
     }
 
     @Bean
@@ -53,5 +83,16 @@ public class RabbitMQConfig {
         RabbitTemplate template = new RabbitTemplate(connectionFactory);
         template.setMessageConverter(jsonMessageConverter);
         return template;
+    }
+
+    @Bean
+    public SimpleRabbitListenerContainerFactory rabbitListenerContainerFactory(
+            ConnectionFactory connectionFactory,
+            MessageConverter jsonMessageConverter) {
+        SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
+        factory.setConnectionFactory(connectionFactory);
+        factory.setMessageConverter(jsonMessageConverter);
+        factory.setDefaultRequeueRejected(false);
+        return factory;
     }
 }
