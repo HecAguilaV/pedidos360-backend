@@ -12,6 +12,11 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
+import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
@@ -29,22 +34,21 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
-import java.util.regex.Pattern;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
-
-    private static final Pattern COGNITO_ISSUER_PATTERN =
-            Pattern.compile("^https://cognito-idp\\.[a-z0-9-]+\\.amazonaws\\.com/[a-z0-9-]+_[A-Za-z0-9]+$");
 
     @Value("${CORS_ALLOWED_ORIGINS:http://localhost:4200,http://localhost:5173,http://localhost:80,http://localhost,http://*:4200,http://*:80,https://*.amazonaws.com}")
     private String corsAllowedOrigins;
 
     @Value("${JWT_ISSUER:}")
     private String azureIssuer;
+
+    @Value("${JWT_AUDIENCE:}")
+    private String jwtAudience;
 
     @Value("${COGNITO_ISSUER:}")
     private String cognitoIssuer;
@@ -100,27 +104,29 @@ public class SecurityConfig {
     @Bean
     @Profile("prod")
     public JwtDecoder jwtDecoder() {
-        NimbusJwtDecoder azureDecoder = buildDecoderForIssuer(azureIssuer);
-        NimbusJwtDecoder configuredCognitoDecoder = (cognitoIssuer != null && !cognitoIssuer.isBlank())
-                ? buildDecoderForIssuer(cognitoIssuer.trim())
+        NimbusJwtDecoder azureDecoder = (azureIssuer != null && !azureIssuer.isBlank())
+                ? buildDecoderForIssuer(azureIssuer.trim(), jwtAudience)
                 : null;
-        ConcurrentMap<String, NimbusJwtDecoder> cognitoDecoders = new ConcurrentHashMap<>();
+        NimbusJwtDecoder configuredCognitoDecoder = (cognitoIssuer != null && !cognitoIssuer.isBlank())
+                ? buildDecoderForIssuer(cognitoIssuer.trim(), null)
+                : null;
 
         return token -> {
             String tokenIssuer = extractIssuerClaim(token);
-            if (tokenIssuer != null) {
-                if (configuredCognitoDecoder != null && tokenIssuer.equalsIgnoreCase(cognitoIssuer.trim())) {
-                    return configuredCognitoDecoder.decode(token);
-                }
-                if (COGNITO_ISSUER_PATTERN.matcher(tokenIssuer).matches()) {
-                    return cognitoDecoders.computeIfAbsent(tokenIssuer, SecurityConfig::buildDecoderForIssuer).decode(token);
-                }
+            if (tokenIssuer == null || tokenIssuer.isBlank()) {
+                throw new BadJwtException("Missing iss claim");
             }
-            return azureDecoder.decode(token);
+            if (configuredCognitoDecoder != null && tokenIssuer.equalsIgnoreCase(cognitoIssuer.trim())) {
+                return configuredCognitoDecoder.decode(token);
+            }
+            if (azureDecoder != null && tokenIssuer.equalsIgnoreCase(azureIssuer.trim())) {
+                return azureDecoder.decode(token);
+            }
+            throw new BadJwtException("Untrusted token issuer: " + tokenIssuer);
         };
     }
 
-    private static NimbusJwtDecoder buildDecoderForIssuer(String issuer) {
+    private static NimbusJwtDecoder buildDecoderForIssuer(String issuer, String audienceCsv) {
         String normalized = issuer.endsWith("/") ? issuer.substring(0, issuer.length() - 1) : issuer;
         String jwksUri;
         if (normalized.contains("login.microsoftonline.com")) {
@@ -132,7 +138,23 @@ public class SecurityConfig {
             jwksUri = normalized + "/.well-known/jwks.json";
         }
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwksUri).build();
-        decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(issuer));
+        OAuth2TokenValidator<Jwt> defaultValidator = JwtValidators.createDefaultWithIssuer(issuer);
+        if (audienceCsv != null && !audienceCsv.isBlank()) {
+            Set<String> allowedAudiences = Arrays.stream(audienceCsv.split(","))
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .collect(Collectors.toSet());
+            OAuth2TokenValidator<Jwt> audienceValidator = jwt -> {
+                List<String> aud = jwt.getAudience();
+                if (aud != null && aud.stream().anyMatch(allowedAudiences::contains)) {
+                    return OAuth2TokenValidatorResult.success();
+                }
+                return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Audience is not allowed", null));
+            };
+            decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(defaultValidator, audienceValidator));
+        } else {
+            decoder.setJwtValidator(defaultValidator);
+        }
         return decoder;
     }
 
@@ -181,6 +203,9 @@ public class SecurityConfig {
                             authorities.add(new SimpleGrantedAuthority("ROLE_Administrador"));
                             authorities.add(new SimpleGrantedAuthority("ROLE_ADMIN"));
                         }
+                        if ("Despachador".equalsIgnoreCase(role)) {
+                            authorities.add(new SimpleGrantedAuthority("ROLE_Despachador"));
+                        }
                         hasRole = true;
                     }
                 }
@@ -195,6 +220,9 @@ public class SecurityConfig {
                             authorities.add(new SimpleGrantedAuthority("ROLE_Administrador"));
                             authorities.add(new SimpleGrantedAuthority("ROLE_ADMIN"));
                         }
+                        if ("Despachador".equalsIgnoreCase(group)) {
+                            authorities.add(new SimpleGrantedAuthority("ROLE_Despachador"));
+                        }
                         hasRole = true;
                     }
                 }
@@ -208,4 +236,3 @@ public class SecurityConfig {
         }
     }
 }
-

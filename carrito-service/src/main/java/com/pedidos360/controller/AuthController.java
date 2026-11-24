@@ -1,7 +1,7 @@
 package com.pedidos360.controller;
 
 import jakarta.servlet.http.HttpServletRequest;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.util.StringUtils;
@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 
@@ -18,10 +19,10 @@ import java.util.Optional;
 @RequestMapping("/api/v1/auth")
 public class AuthController {
 
-    private final String securityMode;
+    private final Environment environment;
 
-    public AuthController(@Value("${spring.profiles.active:dev}") String securityMode) {
-        this.securityMode = securityMode;
+    public AuthController(Environment environment) {
+        this.environment = environment;
     }
 
     public record UserInfoResponse(
@@ -34,7 +35,9 @@ public class AuthController {
 
     @GetMapping("/me")
     public UserInfoResponse me(Authentication authentication, HttpServletRequest request) {
-        if ("dev".equalsIgnoreCase(securityMode) && (authentication == null || !(authentication.getPrincipal() instanceof Jwt))) {
+        // Demo identity only when the *active* Spring profile is dev (never trust the raw property value)
+        boolean devProfile = environment.matchesProfiles("dev") && !environment.matchesProfiles("prod");
+        if (devProfile && (authentication == null || !(authentication.getPrincipal() instanceof Jwt))) {
             String userId = Optional.ofNullable(request.getHeader("X-Demo-User"))
                 .filter(StringUtils::hasText)
                 .orElse("demo-user-123");
@@ -50,11 +53,17 @@ public class AuthController {
                 .orElse(jwt.getSubject());
             String name = Optional.ofNullable(jwt.getClaimAsString("name"))
                 .filter(StringUtils::hasText)
-                .orElse(Optional.ofNullable(jwt.getClaimAsString("preferred_username")).orElse(userId));
+                .or(() -> Optional.ofNullable(jwt.getClaimAsString("preferred_username")).filter(StringUtils::hasText))
+                .or(() -> Optional.ofNullable(jwt.getClaimAsString("email")).filter(StringUtils::hasText))
+                .orElse(userId);
 
-            List<String> scopes = parseScopes(jwt.getClaimAsString("scp"));
-            List<String> roles = Optional.ofNullable(jwt.getClaimAsStringList("roles"))
-                .orElse(Collections.emptyList());
+            List<String> scopes = parseScopes(Optional.ofNullable(jwt.getClaimAsString("scp"))
+                .orElse(jwt.getClaimAsString("scope")));
+            // Entra ID app roles ("roles") and AWS Cognito groups ("cognito:groups") are both role sources
+            LinkedHashSet<String> roleSet = new LinkedHashSet<>();
+            Optional.ofNullable(jwt.getClaimAsStringList("roles")).ifPresent(roleSet::addAll);
+            Optional.ofNullable(jwt.getClaimAsStringList("cognito:groups")).ifPresent(roleSet::addAll);
+            List<String> roles = roleSet.stream().filter(StringUtils::hasText).toList();
 
             return new UserInfoResponse(true, userId, name, scopes, roles);
         }

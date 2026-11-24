@@ -12,40 +12,59 @@ import com.nimbusds.jwt.proc.ConfigurableJWTProcessor;
 import com.nimbusds.jwt.proc.DefaultJWTProcessor;
 
 import java.net.URI;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+import com.nimbusds.jwt.proc.DefaultJWTClaimsVerifier;
 
 /**
  * AWS API Gateway HTTP API (Payload Format v2.0) Lambda Authorizer.
  * Handler: com.lambda.validador.AuthorizerHandler::handleRequest
  * Validates RS256 JWT tokens emitted by either Microsoft Azure Entra ID or AWS Cognito.
+ *
+ * Environment variables:
+ *   JWT_ISSUER     exact Entra ID issuer (https://login.microsoftonline.com/TENANT_ID/v2.0)
+ *   JWT_AUDIENCE   optional CSV of accepted Entra ID audiences (api://CLIENT_ID,CLIENT_ID)
+ *   COGNITO_ISSUER exact Cognito issuer (https://cognito-idp.REGION.amazonaws.com/POOL_ID)
+ * Only these exact issuers are trusted. Tokens from any other Cognito user pool are rejected,
+ * because anyone can create a pool and self-assign "cognito:groups" such as ADMIN.
  */
 public class AuthorizerHandler {
 
     private static final String DEFAULT_AZURE_ISSUER = "";
 
-    private static final Pattern COGNITO_ISSUER_PATTERN =
-            Pattern.compile("^https://cognito-idp\\.[a-z0-9-]+\\.amazonaws\\.com/[a-z0-9-]+_[A-Za-z0-9]+$");
-
     private final String azureIssuer;
     private final String cognitoIssuer;
+    private final Set<String> azureAudiences;
     private final ConcurrentMap<String, JWKSource<SecurityContext>> jwkSources = new ConcurrentHashMap<>();
 
     public AuthorizerHandler() {
         this(
                 getenvOrDefault("JWT_ISSUER", DEFAULT_AZURE_ISSUER),
-                getenvOrDefault("COGNITO_ISSUER", "")
+                getenvOrDefault("COGNITO_ISSUER", ""),
+                getenvOrDefault("JWT_AUDIENCE", "")
         );
     }
 
     public AuthorizerHandler(String azureIssuer, String cognitoIssuer) {
+        this(azureIssuer, cognitoIssuer, "");
+    }
+
+    public AuthorizerHandler(String azureIssuer, String cognitoIssuer, String azureAudienceCsv) {
         this.azureIssuer = azureIssuer != null ? azureIssuer.trim() : DEFAULT_AZURE_ISSUER;
         this.cognitoIssuer = cognitoIssuer != null ? cognitoIssuer.trim() : "";
+        this.azureAudiences = azureAudienceCsv == null ? Set.of() : Arrays.stream(azureAudienceCsv.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     public void registerJwkSourceForTesting(String issuer, JWKSource<SecurityContext> jwkSource) {
@@ -76,7 +95,24 @@ public class AuthorizerHandler {
                     new JWSVerificationKeySelector<>(JWSAlgorithm.RS256, jwkSource);
             jwtProcessor.setJWSKeySelector(keySelector);
 
-            JWTClaimsSet verifiedClaims = jwtProcessor.process(signedJWT, null);
+            boolean isAzureToken = !azureIssuer.isBlank() && tokenIssuer.equalsIgnoreCase(azureIssuer);
+            // Audience is enforced for Entra ID only: Cognito access tokens carry client_id, not aud.
+            Set<String> acceptedAudiences = (isAzureToken && !azureAudiences.isEmpty())
+                    ? new HashSet<>(azureAudiences)
+                    : null;
+            jwtProcessor.setJWTClaimsSetVerifier(new DefaultJWTClaimsVerifier<>(
+                    acceptedAudiences,
+                    new JWTClaimsSet.Builder().issuer(tokenIssuer).build(),
+                    Set.of("exp"),
+                    null
+            ));
+
+            JWTClaimsSet verifiedClaims;
+            try {
+                verifiedClaims = jwtProcessor.process(signedJWT, null);
+            } catch (com.nimbusds.jwt.proc.BadJWTException badClaims) {
+                return unauthorizedResponse("Invalid token claims: " + badClaims.getMessage());
+            }
 
             Date now = new Date();
             Date exp = verifiedClaims.getExpirationTime();
@@ -84,7 +120,7 @@ public class AuthorizerHandler {
                 return unauthorizedResponse("Token expired");
             }
 
-            String provider = tokenIssuer.contains("login.microsoftonline.com") ? "AZURE_ENTRA" : "AWS_COGNITO";
+            String provider = isAzureToken ? "AZURE_ENTRA" : "AWS_COGNITO";
             String subject = verifiedClaims.getSubject() != null ? verifiedClaims.getSubject() : "unknown";
             String email = extractEmail(verifiedClaims);
             String role = extractPrimaryRole(verifiedClaims);
@@ -106,13 +142,10 @@ public class AuthorizerHandler {
     }
 
     private boolean isAllowedIssuer(String tokenIssuer) {
-        if (tokenIssuer.equalsIgnoreCase(azureIssuer)) {
+        if (!azureIssuer.isBlank() && tokenIssuer.equalsIgnoreCase(azureIssuer)) {
             return true;
         }
-        if (!cognitoIssuer.isBlank() && tokenIssuer.equalsIgnoreCase(cognitoIssuer)) {
-            return true;
-        }
-        return COGNITO_ISSUER_PATTERN.matcher(tokenIssuer).matches();
+        return !cognitoIssuer.isBlank() && tokenIssuer.equalsIgnoreCase(cognitoIssuer);
     }
 
     private JWKSource<SecurityContext> createRemoteJwkSource(String issuer) {
