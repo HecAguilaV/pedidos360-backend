@@ -90,10 +90,14 @@ class PagosSecurityProdIntegrationTest {
 
     @Test
     void shouldBootWithBlankAzureIssuerRejectForeignPoolsAndEnforceRoleBoundaries() throws Exception {
-        // 1. Health is public; payments & antifraud require authentication
+        // 1. Health is public; payments, antifraud & ops rabbitmq require authentication
         mockMvc.perform(get("/actuator/health")).andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/pagos")).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/v1/pagos/antifraude/alertas")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/pagos/ops/rabbitmq/queues")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/pagos/ops/rabbitmq/queues")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer fake"))
+                .andExpect(status().isUnauthorized());
 
         // 2. Foreign Cognito User Pool is rejected with 401 (no wildcard pool bypass)
         String foreignPoolJwt = signToken(new JWTClaimsSet.Builder()
@@ -121,6 +125,9 @@ class PagosSecurityProdIntegrationTest {
         mockMvc.perform(get("/api/v1/pagos/antifraude/estados")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + customerJwt))
                 .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/pagos/ops/rabbitmq/queues")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + customerJwt))
+                .andExpect(status().isForbidden());
 
         // 4. Lowercase Cognito group "administrador" normalizes to ROLE_Administrador and gets 200 OK
         String lowercaseAdminJwt = signToken(new JWTClaimsSet.Builder()
@@ -130,6 +137,9 @@ class PagosSecurityProdIntegrationTest {
                 .expirationTime(Date.from(Instant.now().plusSeconds(600)))
                 .build());
         mockMvc.perform(get("/api/v1/pagos/antifraude/alertas")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + lowercaseAdminJwt))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/pagos/ops/rabbitmq/queues")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + lowercaseAdminJwt))
                 .andExpect(status().isOk());
     }
