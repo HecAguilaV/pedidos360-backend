@@ -239,7 +239,44 @@ class AnalyticsEndToEndIntegrationTest {
                 .extracting(g -> String.valueOf(g.get("groupId")))
                 .contains("recommendation-consumer-group");
 
-        // 5. Delete topic on real broker and verify removal
+        // 5. Inspect & reprocess real DLT records back into interactions topic
+        String dltUser = "reprocess-" + UUID.randomUUID().toString().substring(0, 6) + "@duoc.cl";
+        String dltPayload = objectMapper.writeValueAsString(
+                new InteractionEventDTO(dltUser, "PROD-888", "Switch PoE Reprocesado", "Redes", "purchase", null, System.currentTimeMillis())
+        );
+        try (KafkaProducer<String, byte[]> dltSeedProducer = new KafkaProducer<>(Map.of(
+                ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, embeddedKafkaBroker.getBrokersAsString(),
+                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
+                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class
+        ))) {
+            dltSeedProducer.send(new ProducerRecord<>(
+                    "interacciones-user.DLT", 0, dltUser, dltPayload.getBytes(StandardCharsets.UTF_8)
+            )).get(5, TimeUnit.SECONDS);
+        }
+
+        ResponseEntity<List<Map<String, Object>>> dltResp = restTemplate.exchange(
+                "/api/v1/kafka/admin/dlt/interacciones-user.DLT?limit=20",
+                HttpMethod.GET,
+                null,
+                new ParameterizedTypeReference<>() {}
+        );
+        assertThat(dltResp.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(dltResp.getBody())
+                .extracting(r -> String.valueOf(r.get("key")))
+                .contains(dltUser);
+
+        ResponseEntity<Map> reprocessResp = restTemplate.postForEntity(
+                "/api/v1/kafka/admin/dlt/interacciones-user.DLT/reprocess?limit=20",
+                null,
+                Map.class
+        );
+        assertThat(reprocessResp.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(((Number) reprocessResp.getBody().get("republished")).intValue()).isGreaterThanOrEqualTo(1);
+        assertThat(awaitUserRecommendations(dltUser))
+                .extracting(RecomendacionEntity::getItemId)
+                .contains("PROD-888");
+
+        // 6. Delete topic on real broker and verify removal
         ResponseEntity<Map> deleteResp = restTemplate.exchange(
                 "/api/v1/kafka/admin/topics/" + topicName,
                 HttpMethod.DELETE,

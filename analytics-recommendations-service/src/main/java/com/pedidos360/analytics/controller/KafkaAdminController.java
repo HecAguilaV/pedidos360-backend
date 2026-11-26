@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -116,6 +117,34 @@ public class KafkaAdminController {
         } catch (Exception ex) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(Map.of("error", "No se pudieron inspeccionar los consumer groups", "details", safeErrorMessage(ex)));
+        }
+    }
+
+    @GetMapping("/dlt/{topic}")
+    public ResponseEntity<?> inspectDlt(
+            @PathVariable("topic") String topic,
+            @RequestParam(name = "limit", defaultValue = "20") int limit) {
+        try {
+            return ResponseEntity.ok(kafkaAdminService.inspectDltMessages(topic, limit));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", safeErrorMessage(ex)));
+        } catch (Exception ex) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(Map.of("error", "No se pudo consultar el topico DLT", "details", safeErrorMessage(ex)));
+        }
+    }
+
+    @PostMapping("/dlt/{topic}/reprocess")
+    public ResponseEntity<?> reprocessDlt(
+            @PathVariable("topic") String topic,
+            @RequestParam(name = "limit", defaultValue = "20") int limit) {
+        try {
+            return ResponseEntity.ok(kafkaAdminService.reprocessDltMessages(topic, limit));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", safeErrorMessage(ex)));
+        } catch (Exception ex) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(Map.of("error", "No se pudo reprocesar el topico DLT", "details", safeErrorMessage(ex)));
         }
     }
 

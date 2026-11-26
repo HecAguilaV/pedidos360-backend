@@ -9,17 +9,33 @@ import org.apache.kafka.clients.admin.NewPartitions;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.admin.OffsetSpec;
 import org.apache.kafka.clients.admin.TopicDescription;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.ConsumerRecords;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.config.ConfigResource;
+import org.apache.kafka.common.header.Header;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
@@ -29,9 +45,24 @@ public class KafkaAdminService {
     private static final long TIMEOUT_SECONDS = 8L;
 
     private final AdminClient adminClient;
+    private final KafkaTemplate<String, Object> kafkaTemplate;
+    private final ObjectMapper objectMapper;
+    private final String bootstrapServers;
+
+    @Autowired
+    public KafkaAdminService(
+            AdminClient adminClient,
+            KafkaTemplate<String, Object> kafkaTemplate,
+            ObjectMapper objectMapper,
+            @Value("${spring.kafka.bootstrap-servers:localhost:9092}") String bootstrapServers) {
+        this.adminClient = adminClient;
+        this.kafkaTemplate = kafkaTemplate;
+        this.objectMapper = objectMapper;
+        this.bootstrapServers = bootstrapServers;
+    }
 
     public KafkaAdminService(AdminClient adminClient) {
-        this.adminClient = adminClient;
+        this(adminClient, null, new ObjectMapper(), "localhost:9092");
     }
 
     public List<Map<String, Object>> listTopics() throws Exception {
@@ -109,6 +140,118 @@ public class KafkaAdminService {
 
     public void deleteTopic(String name) throws Exception {
         adminClient.deleteTopics(List.of(name)).all().get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    }
+
+    public List<Map<String, Object>> inspectDltMessages(String topicName, int maxRecords) {
+        String dltTopic = resolveDltTopicName(topicName);
+        int limit = Math.max(1, Math.min(maxRecords, 50));
+        List<ConsumerRecord<String, byte[]>> rawRecords = readDltRecords(dltTopic, limit);
+        List<Map<String, Object>> rows = new ArrayList<>(rawRecords.size());
+        for (ConsumerRecord<String, byte[]> rec : rawRecords) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("topic", rec.topic());
+            row.put("partition", rec.partition());
+            row.put("offset", rec.offset());
+            row.put("timestamp", rec.timestamp());
+            row.put("key", rec.key());
+            String payload = rec.value() != null ? new String(rec.value(), StandardCharsets.UTF_8) : "";
+            row.put("payload", payload.length() > 1000 ? payload.substring(0, 1000) + "..." : payload);
+            Map<String, String> headers = new LinkedHashMap<>();
+            for (Header h : rec.headers()) {
+                if (h.key().startsWith("kafka_dlt") || "correlationId".equalsIgnoreCase(h.key())) {
+                    headers.put(h.key(), h.value() != null ? new String(h.value(), StandardCharsets.UTF_8) : "");
+                }
+            }
+            row.put("headers", headers);
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    public Map<String, Object> reprocessDltMessages(String topicName, int maxRecords) throws Exception {
+        if (kafkaTemplate == null) {
+            throw new IllegalStateException("KafkaTemplate no disponible para reprocesar DLT");
+        }
+        String dltTopic = resolveDltTopicName(topicName);
+        String targetTopic = dltTopic.substring(0, dltTopic.length() - 4);
+        int limit = Math.max(1, Math.min(maxRecords, 50));
+        List<ConsumerRecord<String, byte[]>> records = readDltRecords(dltTopic, limit);
+        int republished = 0;
+        for (ConsumerRecord<String, byte[]> rec : records) {
+            Object valueToSend = deserializeOrRawString(rec.value());
+            kafkaTemplate.send(targetTopic, rec.key(), valueToSend).get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            republished++;
+        }
+        return Map.of(
+                "status", "REPROCESSED",
+                "dltTopic", dltTopic,
+                "targetTopic", targetTopic,
+                "republished", republished
+        );
+    }
+
+    private List<ConsumerRecord<String, byte[]>> readDltRecords(String dltTopic, int limit) {
+        Properties props = new Properties();
+        props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+        props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+        props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
+        props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
+        props.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, String.valueOf(limit));
+
+        List<ConsumerRecord<String, byte[]>> collected = new ArrayList<>();
+        try (KafkaConsumer<String, byte[]> consumer = new KafkaConsumer<>(props)) {
+            List<PartitionInfo> infos = consumer.partitionsFor(dltTopic, Duration.ofSeconds(3));
+            if (infos == null || infos.isEmpty()) {
+                return List.of();
+            }
+            List<TopicPartition> partitions = infos.stream()
+                    .map(pi -> new TopicPartition(pi.topic(), pi.partition()))
+                    .toList();
+            consumer.assign(partitions);
+            Map<TopicPartition, Long> beginning = consumer.beginningOffsets(partitions, Duration.ofSeconds(3));
+            Map<TopicPartition, Long> end = consumer.endOffsets(partitions, Duration.ofSeconds(3));
+
+            boolean hasMessages = false;
+            for (TopicPartition tp : partitions) {
+                long start = beginning.getOrDefault(tp, 0L);
+                long stop = end.getOrDefault(tp, 0L);
+                if (stop > start) {
+                    long seekFrom = Math.max(start, stop - limit);
+                    consumer.seek(tp, seekFrom);
+                    hasMessages = true;
+                }
+            }
+            if (!hasMessages) {
+                return List.of();
+            }
+            ConsumerRecords<String, byte[]> batch = consumer.poll(Duration.ofSeconds(2));
+            for (ConsumerRecord<String, byte[]> rec : batch) {
+                collected.add(rec);
+                if (collected.size() >= limit) {
+                    break;
+                }
+            }
+        }
+        return collected;
+    }
+
+    private Object deserializeOrRawString(byte[] bytes) {
+        if (bytes == null) {
+            return "";
+        }
+        try {
+            return objectMapper.readValue(bytes, Map.class);
+        } catch (Exception ignored) {
+            return new String(bytes, StandardCharsets.UTF_8);
+        }
+    }
+
+    public static String resolveDltTopicName(String topicName) {
+        if (topicName == null || topicName.isBlank()) {
+            throw new IllegalArgumentException("El nombre del topico es obligatorio");
+        }
+        String clean = topicName.trim();
+        return clean.endsWith(".DLT") ? clean : clean + ".DLT";
     }
 
     public List<Map<String, Object>> listConsumerGroups() throws Exception {
