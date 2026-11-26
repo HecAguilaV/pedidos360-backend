@@ -117,6 +117,9 @@ DYNAMODB_ENDPOINT=${DYNAMODB_ENDPOINT_VAL}
 WEBPAY_COMMERCE_CODE=${WEBPAY_COMMERCE_VAL}
 WEBPAY_RETURN_URL=${WEBPAY_RETURN_VAL}
 
+# Apache Kafka external advertised host (for external CLI/Postman checks; internal Docker services always use kafka:29092)
+KAFKA_PUBLIC_HOST=${EC2_PUBLIC_IP:-localhost}
+
 # SMTP Email Service
 MAIL_HOST=smtp.gmail.com
 MAIL_PORT=587

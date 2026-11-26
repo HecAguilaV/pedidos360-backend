@@ -113,5 +113,27 @@ class PagosServiceApplicationTests {
         verify(repository, never()).save(any());
         verify(rabbitTemplate, never()).convertAndSend(any(), any(), any(PagoProcesadoEvent.class));
     }
+
+    @Test
+    void shouldSkipAutomaticPaymentWhenOrderIsPendingWebpayPlus() {
+        PagoRepository repository = mock(PagoRepository.class);
+        RabbitTemplate rabbitTemplate = mock(RabbitTemplate.class);
+        OrderPaymentListener listener = new OrderPaymentListener(repository, rabbitTemplate);
+
+        OrdenCreadaEvent webpayOrder = new OrdenCreadaEvent(
+                104L,
+                "Cliente Webpay",
+                new BigDecimal("49990"),
+                "PENDIENTE_WEBPAY",
+                LocalDateTime.now(),
+                List.of()
+        );
+
+        listener.procesarPagoOrden(webpayOrder);
+
+        verify(repository, never()).findByOrderId(any());
+        verify(repository, never()).save(any());
+        verify(rabbitTemplate, never()).convertAndSend(any(), any(), any(PagoProcesadoEvent.class));
+    }
 }
 

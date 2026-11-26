@@ -30,6 +30,7 @@ import java.util.Date;
 import java.util.List;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
@@ -127,6 +128,11 @@ class PagosSecurityProdIntegrationTest {
                 .andExpect(status().isForbidden());
         mockMvc.perform(get("/api/v1/pagos/ops/rabbitmq/queues")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + customerJwt))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/v1/pagos/ops/rabbitmq/queues")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + customerJwt)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"cola-sec\"}"))
                 .andExpect(status().isForbidden());
 
         // 4. Lowercase Cognito group "administrador" normalizes to ROLE_Administrador and gets 200 OK

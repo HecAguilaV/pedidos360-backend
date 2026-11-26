@@ -42,6 +42,12 @@ public class OrderPaymentListener {
         log.info("[RABBITMQ] Recibido evento 'orden.creada' para cobro de Orden #{} - Cliente: {} - Total: ${}",
                 event.orderId(), event.cliente(), event.total());
 
+        // Si la orden fue creada específicamente para Webpay Plus, no auto-aprobar vía línea de crédito B2B
+        if ("PENDIENTE_WEBPAY".equalsIgnoreCase(event.estado())) {
+            log.info("[PAGOS] Orden #{} en estado PENDIENTE_WEBPAY; esperando confirmación explícita en Transbank Webpay Plus.", event.orderId());
+            return;
+        }
+
         // Verificar idempotencia: si ya existe pago para esta orden, no duplicar
         if (pagoRepository.findByOrderId(event.orderId()).isPresent()) {
             log.warn("[PAGOS] La orden #{} ya tiene un registro de pago asociado. Omitiendo duplicado.", event.orderId());

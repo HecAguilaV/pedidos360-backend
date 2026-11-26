@@ -139,6 +139,7 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_LOG_RETENTION_MINUTES: 15
       KAFKA_LOG_RETENTION_BYTES: 52428800
+      KAFKA_LOG_RETENTION_CHECK_INTERVAL_MS: 60000
       KAFKA_HEAP_OPTS: "-Xms160m -Xmx224m"
     volumes:
       - kafka_data:/var/lib/kafka/data
@@ -174,6 +175,7 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_LOG_RETENTION_MINUTES: 15
       KAFKA_LOG_RETENTION_BYTES: 52428800
+      KAFKA_LOG_RETENTION_CHECK_INTERVAL_MS: 60000
       KAFKA_HEAP_OPTS: "-Xms160m -Xmx224m"
     volumes:
       - kafka2_data:/var/lib/kafka/data
@@ -204,6 +206,7 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_LOG_RETENTION_MINUTES: 15
       KAFKA_LOG_RETENTION_BYTES: 52428800
+      KAFKA_LOG_RETENTION_CHECK_INTERVAL_MS: 60000
       KAFKA_HEAP_OPTS: "-Xms160m -Xmx224m"
     volumes:
       - kafka3_data:/var/lib/kafka/data
