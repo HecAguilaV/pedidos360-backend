@@ -48,6 +48,14 @@ public class Pedido {
     @Column(nullable = false, precision = 12, scale = 2)
     private BigDecimal total;
 
+    @JsonAlias({"codigo_cupon"})
+    @Column(name = "codigo_cupon", length = 40)
+    private String codigoCupon;
+
+    @DecimalMin(value = "0.0", inclusive = true, message = "El descuento no puede ser negativo")
+    @Column(precision = 12, scale = 2)
+    private BigDecimal descuento;
+
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "pedido_items", joinColumns = @JoinColumn(name = "pedido_id"))
     private List<PedidoItem> items = new ArrayList<>();
@@ -133,6 +141,22 @@ public class Pedido {
 
     public void setItems(List<PedidoItem> items) {
         this.items = items != null ? items : new ArrayList<>();
+    }
+
+    public String getCodigoCupon() {
+        return codigoCupon;
+    }
+
+    public void setCodigoCupon(String codigoCupon) {
+        this.codigoCupon = codigoCupon != null && !codigoCupon.isBlank() ? codigoCupon.trim().toUpperCase() : null;
+    }
+
+    public BigDecimal getDescuento() {
+        return descuento;
+    }
+
+    public void setDescuento(BigDecimal descuento) {
+        this.descuento = descuento;
     }
 }
 

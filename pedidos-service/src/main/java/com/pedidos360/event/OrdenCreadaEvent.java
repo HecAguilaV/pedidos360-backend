@@ -12,8 +12,21 @@ public record OrdenCreadaEvent(
     BigDecimal total,
     String estado,
     List<ItemOrdenEvent> items,
-    LocalDateTime fecha
+    LocalDateTime fecha,
+    String codigoCupon,
+    BigDecimal descuento
 ) implements Serializable {
+
+    public OrdenCreadaEvent(
+            Long orderId,
+            String cliente,
+            String clienteEmail,
+            BigDecimal total,
+            String estado,
+            List<ItemOrdenEvent> items,
+            LocalDateTime fecha) {
+        this(orderId, cliente, clienteEmail, total, estado, items, fecha, null, null);
+    }
 
     public record ItemOrdenEvent(
         String productCode,

@@ -111,5 +111,28 @@ class PedidoServiceTest {
 
         verify(publisher, times(1)).publishOrderCreated(any(OrdenCreadaEvent.class));
     }
+
+    @Test
+    void shouldPropagateOptionalCouponCodeAndDiscountToOrderCreatedEvent() {
+        PedidoRepository repository = mock(PedidoRepository.class);
+        OrderEventPublisher publisher = mock(OrderEventPublisher.class);
+        PedidoService service = new PedidoService(repository, publisher);
+
+        Pedido incoming = new Pedido("Cliente Cupon", "PENDIENTE_WEBPAY", new BigDecimal("9000"));
+        incoming.setCodigoCupon(" duoc10 ");
+        incoming.setDescuento(new BigDecimal("1000"));
+        when(repository.save(any(Pedido.class))).thenAnswer(inv -> {
+            Pedido p = inv.getArgument(0);
+            p.setId(44L);
+            return p;
+        });
+
+        service.create(incoming);
+
+        ArgumentCaptor<OrdenCreadaEvent> captor = ArgumentCaptor.forClass(OrdenCreadaEvent.class);
+        verify(publisher, times(1)).publishOrderCreated(captor.capture());
+        assertEquals("DUOC10", captor.getValue().codigoCupon());
+        assertEquals(new BigDecimal("1000"), captor.getValue().descuento());
+    }
 }
 

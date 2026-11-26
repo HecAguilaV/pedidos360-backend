@@ -336,6 +336,40 @@ services:
       dynamodb-local:
         condition: service_started
 
+  cupones-service:
+    build:
+      context: ./cupones-service
+      dockerfile: Dockerfile
+    container_name: pedidos360-cupones-service
+    restart: unless-stopped
+    ports:
+      - "8088:8088"
+    environment:
+      DB_HOST: ${DB_HOST:-postgres}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-pedidos360}
+      DB_USERNAME: ${DB_USERNAME:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      RABBITMQ_HOST: ${RABBITMQ_HOST:-rabbitmq}
+      RABBITMQ_PORT: ${RABBITMQ_PORT:-5672}
+      RABBITMQ_USERNAME: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASS:-guest}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
+      KAFKA_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR:-1}
+      JWT_ISSUER: ${JWT_ISSUER:-}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-}
+      COGNITO_ISSUER: ${COGNITO_ISSUER:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:4200,http://localhost:5173,http://localhost:8080,http://localhost,http://*:4200,http://*:8080,https://*.amazonaws.com,https://*.cloudfront.net}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      JDK_JAVA_OPTIONS: ${JDK_JAVA_OPTIONS:--Xms48m -Xmx128m -XX:+UseSerialGC -Xss512k}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
   frontend:
     build:
       context: ${FRONTEND_CONTEXT:-../pedidos360-frontend}
@@ -362,6 +396,7 @@ services:
       - envios-service
       - pagos-service
       - analytics-recommendations-service
+      - cupones-service
 
 volumes:
   postgres_data:

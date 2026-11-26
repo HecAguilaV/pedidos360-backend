@@ -82,7 +82,9 @@ public class PedidoService {
             saved.getTotal(),
             saved.getEstado(),
             items != null && !items.isEmpty() ? items : List.of(),
-            saved.getFecha() != null ? saved.getFecha() : LocalDateTime.now()
+            saved.getFecha() != null ? saved.getFecha() : LocalDateTime.now(),
+            saved.getCodigoCupon(),
+            saved.getDescuento()
         );
         OrdenCreadaEvent clickstreamOrderEvent = hasExplicitEmail
             ? event
@@ -93,7 +95,9 @@ public class PedidoService {
                 event.total(),
                 event.estado(),
                 event.items(),
-                event.fecha()
+                event.fecha(),
+                event.codigoCupon(),
+                event.descuento()
             );
 
         if (TransactionSynchronizationManager.isSynchronizationActive()) {

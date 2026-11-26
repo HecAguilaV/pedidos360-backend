@@ -249,6 +249,11 @@ services:
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092,kafka-2:29093,kafka-3:29094
 
+  cupones-service:
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092,kafka-2:29093,kafka-3:29094
+      KAFKA_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR:-3}
+
 volumes:
   rabbitmq_data:
   rabbitmq2_data:

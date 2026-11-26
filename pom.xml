@@ -18,6 +18,7 @@
         <module>envios-service</module>
         <module>pagos-service</module>
         <module>analytics-recommendations-service</module>
+        <module>cupones-service</module>
         <module>lambda-dual-authorizer</module>
     </modules>
 </project>
