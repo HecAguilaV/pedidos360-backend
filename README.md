@@ -1,142 +1,226 @@
-# Pedidos360 - Backend
+# Pedidos360 — Backend (Microservicios Cloud Native)
 
-Sistema backend de microservicios para la plataforma de comercio electrónico **Pedidos360** (Cloud Native). 
+> **Repositorio Frontend complementario:** [HecAguilaV/pedidos360-frontend](https://github.com/HecAguilaV/pedidos360-frontend)
 
-Diseñado con arquitectura orientada a eventos, comunicación asíncrona mediante mensajería y contenedores Docker para despliegue en la nube (AWS EC2 / RDS).
+Backend distribuido para la plataforma de comercio electrónico y logística **Pedidos360**.
+
+Este proyecto fue desarrollado en un contexto académico (*Desarrollo Cloud Native I* — Duoc UC), pero **construido y desplegado sobre infraestructura real en AWS** (EC2, API Gateway, AWS Lambda, AWS Cognito y Amazon DynamoDB) junto con **Microsoft Entra ID** y la pasarela de pagos **Transbank Webpay Plus** (ambiente de integración). Su objetivo técnico es demostrar en funcionamiento real el desacoplamiento por eventos, tolerancia a fallos en mensajería, seguridad JWT federada y persistencia políglota.
 
 ---
 
-## 1. Diagrama de Arquitectura del Sistema
+## 1. Stack Tecnológico
 
-El siguiente diagrama muestra cómo interactúan los clientes, la puerta de enlace (Nginx), los 6 microservicios y la capa de infraestructura (Base de Datos y Broker de Eventos):
+- **Lenguaje y Framework:** Java 21, Spring Boot `3.4.3`, Spring Security (`oauth2-resource-server`), Spring Data JPA, Spring AMQP, Spring Kafka, Maven multi-módulo.
+- **Edge & Seguridad Cloud:** AWS API Gateway (HTTP API), AWS Lambda Authorizer (`lambda-dual-authorizer`, Java 21), Microsoft Entra ID (OAuth 2.0 / OIDC para Staff) y AWS Cognito (User Pool para Clientes).
+- **Bases de Datos (Persistencia Políglota):**
+  - **PostgreSQL 16:** persistencia transaccional (OLTP) de órdenes, catálogo, carrito, pagos, envíos y cupones (en contenedor Docker o Amazon RDS).
+  - **Amazon DynamoDB:** persistencia NoSQL real en AWS (`Pedidos360_Interacciones`, `Pedidos360_Recomendaciones`, `Pedidos360_AlertasFraude`) mediante IAM Role (`LabInstanceProfile`).
+- **Mensajería y Streaming en Alta Disponibilidad (HA):**
+  - **RabbitMQ 3 (Clúster de 2 nodos):** coreografía de órdenes y pagos (`TopicExchange` + `DirectExchange`), DLX/DLQ y administración vía API.
+  - **Apache Kafka (`cp-kafka:7.5.0`, Clúster de 3 brokers + 3 Zookeepers):** factor de replicación `3`, `3` particiones por tópico, `Kafka-UI` (`:8090`), WebSockets (`/ws/analytics`) y manejo de errores con tópicos `.DLT`.
+- **Integraciones Externas y Contenedores:** Transbank Webpay Plus (integración), Gmail SMTP (boletas electrónicas en HTML) y Docker Compose (`docker-compose.yml` + overlay `docker-compose.ha.yml`).
+
+---
+
+## 2. Diagrama de Arquitectura del Sistema
 
 ```mermaid
 flowchart TD
-    subgraph Acceso["Puerta de Entrada"]
-        Navegador["Navegador Web / Frontend"]
-        Nginx["Nginx Reverse Proxy & Gateway (:80 / :8080)"]
+    Cliente["Navegador / Angular 22 SPA"]
+
+    subgraph AWS_Edge["Borde, Seguridad e Identidad"]
+        APIGW["AWS API Gateway (HTTP API)"]
+        Lambda["AWS Lambda Dual Authorizer (Java 21)"]
+        Entra["Microsoft Entra ID (Staff: Admin / Despachador)"]
+        Cognito["AWS Cognito (Clientes)"]
     end
 
-    subgraph Microservicios["Microservicios Spring Boot (Java 21)"]
-        MS_Prod["📦 productos-service (:8082)<br/>Catálogo y Stock"]
-        MS_Ped["🛒 pedidos-service (:8081)<br/>Gestión de Órdenes"]
-        MS_Cart["🛍️ carrito-service (:8083)<br/>Carritos de Compra"]
-        MS_Notif["✉️ notifications-service (:8084)<br/>Boletas y Correos SMTP"]
-        MS_Env["🚚 envios-service (:8085)<br/>Despachos y Guías"]
-        MS_Pag["💳 pagos-service (:8086)<br/>Cobros y Liquidaciones"]
+    Nginx["Nginx Reverse Proxy (:80 / :8080)"]
+
+    subgraph MS["Microservicios Spring Boot 3.4.3 (Java 21)"]
+        MS_Ped["pedidos-service (:8081)"]
+        MS_Prod["productos-service (:8082)"]
+        MS_Cart["carrito-service (:8083)"]
+        MS_Notif["notifications-service (:8084)"]
+        MS_Env["envios-service (:8085)"]
+        MS_Pag["pagos-service (:8086) - Webpay & Antifraude"]
+        MS_Ana["analytics-recommendations-service (:8087) - WS & Kafka Admin"]
+        MS_Cup["cupones-service (:8088) - Cupones v1"]
     end
 
-    subgraph Infraestructura["Infraestructura y Datos"]
-        DB[("🐘 PostgreSQL (:5432)<br/>Amazon RDS / Docker")]
-        Rabbit["🐰 RabbitMQ Broker (:5672)<br/>Topic & Direct Exchanges"]
+    subgraph Brokers["Mensajería y Streaming HA"]
+        Rabbit["RabbitMQ Clúster HA (2 nodos: :5672 / :15672-:15673)"]
+        Kafka["Apache Kafka HA (3 brokers RF=3 + 3 Zookeepers + Kafka-UI :8090)"]
     end
 
-    Navegador -->|HTTP REST| Nginx
-    Nginx -->|/api/v1/productos| MS_Prod
+    subgraph Datos_Externos["Persistencia y Servicios Externos"]
+        PG[("PostgreSQL 16 (:5432)")]
+        DDB[("Amazon DynamoDB (3 tablas)")]
+        Webpay["Transbank Webpay Plus (Integración)"]
+        SMTP["Gmail SMTP (Boletas HTML)"]
+    end
+
+    Cliente -->|HTTPS REST| APIGW
+    Cliente -->|WS /ws/analytics| Nginx
+    APIGW -->|/api/* valida Bearer JWT| Lambda
+    Lambda -.->|JWKS RS256| Entra
+    Lambda -.->|JWKS RS256| Cognito
+    APIGW -->|Proxy HTTP :8080| Nginx
+
     Nginx -->|/api/v1/pedidos| MS_Ped
+    Nginx -->|/api/v1/productos| MS_Prod
     Nginx -->|/api/v1/carrito| MS_Cart
-    Nginx -->|/api/v1/notificaciones| MS_Notif
+    Nginx -->|/api/v1/notificaciones y /api/email| MS_Notif
     Nginx -->|/api/v1/envios| MS_Env
     Nginx -->|/api/v1/pagos| MS_Pag
+    Nginx -->|/api/v1/analytics y /api/v1/kafka| MS_Ana
+    Nginx -->|/api/v1/cupones| MS_Cup
 
-    MS_Prod & MS_Ped & MS_Cart & MS_Env & MS_Pag -->|Lectura / Escritura| DB
-    MS_Ped -->|Publica orden.creada| Rabbit
-    Rabbit -->|Dispara tareas en paralelo| MS_Prod & MS_Notif & MS_Env & MS_Pag & MS_Cart
-    MS_Pag -->|Publica pago.procesado| Rabbit
-    Rabbit -->|Confirma pago a la orden| MS_Ped
+    MS_Ped & MS_Prod & MS_Cart & MS_Env & MS_Pag & MS_Cup --> PG
+    MS_Ana --> DDB
+
+    MS_Pag -->|Inicio y Commit| Webpay
+    MS_Notif -->|Envío boleta| SMTP
+
+    MS_Ped -->|orden.creada| Rabbit
+    Rabbit -->|stock, carrito, envíos, correo, pagos| MS_Prod & MS_Cart & MS_Env & MS_Notif & MS_Pag
+    MS_Pag -->|pago.procesado| Rabbit
+    Rabbit -->|Confirma pago| MS_Ped & MS_Notif
+
+    MS_Prod & MS_Cart & MS_Ped & MS_Cup -->|interacciones-user, cupones-eventos| Kafka
+    MS_Pag -->|payment-attempts, fraud-alerts| Kafka
+    Kafka -->|Consumo tiempo real y .DLT| MS_Ana & MS_Cup
 ```
 
 ---
 
-## 2. Diagrama de Flujo de una Compra (Coreografía de Eventos)
+## 3. Flujo de Compra, Pasarela Webpay Plus y Eventos
 
-Cuando un cliente completa una compra, los servicios no se llaman de forma síncrona ("bloqueante") entre sí, sino que colaboran mediante **eventos asíncronos** en RabbitMQ:
+Al confirmar una compra con **Transbank Webpay Plus**, las órdenes nacen en `PENDIENTE_WEBPAY` (aisladas del pago automático B2B). Tras confirmar el pago en Transbank y validar la regla antifraude en Kafka, la coreografía asíncrona actualiza orden, stock, carrito, envío y emite la boleta por correo:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Cliente as Cliente (Navegador)
-    participant Nginx as Nginx Gateway
-    participant Pedidos as pedidos-service
-    participant BD as PostgreSQL
-    participant Rabbit as RabbitMQ (Broker)
-    participant Servicios as Servicios Consumidores
+    actor Cliente as Cliente (SPA)
+    participant Ped as pedidos-service
+    participant Pag as pagos-service
+    participant TBK as Transbank Webpay Plus
+    participant Kafka as Kafka HA (3 brokers)
+    participant Ana as analytics-service
+    participant Rabbit as RabbitMQ HA (2 nodos)
+    participant Otros as productos / envios / carrito / notifications
 
-    Cliente->>Nginx: POST /api/v1/pedidos (Pagar carrito)
-    Nginx->>Pedidos: Enruta petición
-    Pedidos->>BD: Guarda pedido en estado PENDIENTE
-    Pedidos->>Rabbit: Publica evento "orden.creada" tras commit exitoso
-    Pedidos-->>Cliente: Responde 201 Created (Pedido recibido)
+    Cliente->>Ped: POST /api/v1/pedidos (orden PENDIENTE_WEBPAY)
+    Ped->>Rabbit: Publica "orden.creada" (orders.exchange)
+    Rabbit->>Otros: Descuenta stock, limpia carrito, crea guía TRACK-...
+    Rabbit->>Otros: notifications-service envía aviso "Pendiente de Pago"
 
-    par Coreografía en segundo plano
-        Rabbit->>Servicios: productos-service: Reserva y descuenta stock
-        Rabbit->>Servicios: envios-service: Asigna tracking (TRACK-2026-XXXXX)
-        Rabbit->>Servicios: notifications-service: Envía boleta por correo (SMTP)
-        Rabbit->>Servicios: carrito-service: Vacía el carrito del usuario
-        Rabbit->>Servicios: pagos-service: Registra y procesa el pago
-    end
+    Cliente->>Pag: POST /api/v1/pagos/webpay/iniciar
+    Pag->>Kafka: Emite intento en "payment-attempts"
+    Note over Pag,Kafka: Si misma tarjeta > 3 intentos en 10s -> HTTP 429 + "fraud-alerts"
+    Pag->>TBK: Crea transacción Webpay Plus
+    TBK-->>Cliente: Formulario Webpay y retorno con token_ws
 
-    Servicios->>Rabbit: pagos-service publica "pago.procesado"
-    Rabbit->>Pedidos: pedidos-service recibe confirmación de pago
-    Pedidos->>BD: Actualiza estado del pedido a PAGADO
+    Cliente->>Pag: POST /api/v1/pagos/webpay/commit
+    Pag->>TBK: Confirma transacción (commit)
+    Pag->>Rabbit: Publica "pago.procesado" (payments.direct.exchange)
+    Rabbit->>Ped: Actualiza estado a PAGADO (o PAGO_RECHAZADO)
+    Rabbit->>Otros: notifications-service envía Boleta Electrónica SMTP
+    Kafka->>Ana: Procesa eventos clickstream/fraude -> DynamoDB + WebSocket
 ```
 
 ---
 
-## 3. ¿Qué hace cada microservicio?
+## 4. Módulos y Microservicios
 
-| Microservicio | Puerto | Responsabilidad Principal |
+El repositorio está estructurado como un proyecto Maven multi-módulo (`com.pedidos360:pedidos360-backend`):
+
+| Módulo | Puerto | Responsabilidad Principal |
 |---|---|---|
-| **`productos-service`** | `8082` | Catálogo de productos, precios, control de stock y reserva automática al comprar. |
-| **`pedidos-service`** | `8081` | Registro de pedidos, máquina de estados (`PENDIENTE` $\rightarrow$ `PAGADO`) y publicación de eventos. |
-| **`carrito-service`** | `8083` | Carrito persistente por usuario y vaciado automático tras la compra. |
-| **`notifications-service`** | `8084` | Generación de boletas electrónicas en HTML y envío automático de correos vía SMTP (Gmail). |
-| **`envios-service`** | `8085` | Logística, cálculo de despacho y generación de número de guía único (`TRACK-2026-XXXXX`). |
-| **`pagos-service`** | `8086` | Registro de transacciones de pago e integración asíncrona con pedidos. |
+| **`pedidos-service`** | `8081` | Gestión de órdenes (`PENDIENTE`, `PENDIENTE_WEBPAY`, `PAGADO`, `PAGO_RECHAZADO`), aislamiento por propietario JWT para clientes y publicación en `orders.exchange` / `interacciones-user`. |
+| **`productos-service`** | `8082` | Catálogo, CRUD administrativo (`POST`/`PUT`/`DELETE` y ajuste rápido de stock `PUT /{id}/stock`), descuento por eventos RabbitMQ y emisión de vistas a Kafka. |
+| **`carrito-service`** | `8083` | Carrito persistente por usuario, vaciado asíncrono al confirmar orden y emisión de eventos `cart` a Kafka. |
+| **`notifications-service`** | `8084` | Envío de correos HTML vía Gmail SMTP (aviso `PENDIENTE_WEBPAY`, boleta oficial al recibir `pago.procesado` aprobado o rechazo). |
+| **`envios-service`** | `8085` | Generación de guías (`TRACK-2026-XXXXX`), seguimiento público por código y gestión operativa de despachos (`PEDIDO_CONFIRMADO`, `PREPARANDO_PAQUETE`, `EN_TRANSITO`, `ENTREGADO`). |
+| **`pagos-service`** | `8086` | Integración con **Transbank Webpay Plus**, regla antifraude en tiempo real sobre Kafka (`>3` intentos en `10s` → `429`), CRUD administrativo RabbitMQ (`RabbitOpsController`) y pausa/reanudación de listeners. |
+| **`analytics-recommendations-service`** | `8087` | Consumo Kafka de clickstream/fraude, persistencia en **Amazon DynamoDB**, recomendaciones Top-5, dashboard en vivo por **WebSockets (`/ws/analytics`)**, métricas de lag/offsets, prueba de carga y administración de tópicos + inspector `.DLT`. |
+| **`cupones-service`** | `8088` | Microservicio de cupones v1 (`DUOC10`), consumo en paralelo sobre Kafka (`cupones-retention-group`, `cupones-fraud-group`) y gestión DLQ/DLT. |
+| **`lambda-dual-authorizer`** | AWS Lambda | Función `AuthorizerHandler` (Java 21) para API Gateway HTTP API v2.0 que verifica firma RS256 (JWKS), `iss` y `aud` tanto de **Microsoft Entra ID** como de **AWS Cognito**. |
 
 ---
 
-## 4. Puesta en Marcha Rápida (Local o AWS)
+## 5. Topología de Mensajería y Streaming
 
-### Paso 1: Configurar variables de entorno
-Copia la plantilla de configuración:
+### RabbitMQ HA (`rabbitmq` + `rabbitmq-2`)
+- **Exchanges:** `orders.exchange` (`topic`) para coreografía de órdenes, `payments.direct.exchange` (`direct`, routing key `pago.procesado`) para confirmación de pagos, y `orders.dlx` / `payments.dlx` para mensajes fallidos.
+- **Resiliencia:** ACK explícito, colas durables y Dead Letter Queues (`.dlq`) por consumidor (`stock-decrement.dlq`, `order-cart-clear.dlq`, `order-notifications.dlq`, `order-shipping.dlq`, `order-payments.dlq`, `order-payment-confirmed.dlq`, `shipping-dispatch.dlq`, `coupon-redemptions.dlq`, `cart-clear.dlq`).
+
+### Apache Kafka HA (`kafka`, `kafka-2`, `kafka-3` + 3 Zookeepers)
+- **Tópicos principales (`3` particiones, `replication-factor = 3`):**
+  - `interacciones-user` (consumido en paralelo por `analytics-recommendations-service` y `cupones-service` mediante distintos *consumer groups*).
+  - `payment-attempts` y `fraud-alerts` (detección antifraude y persistencia en `Pedidos360_AlertasFraude`).
+  - `cupones-eventos` (retención y trazabilidad de promociones).
+- **Tolerancia a errores:** deserialización segura (`ErrorHandlingDeserializer`), reintentos con `ExponentialBackOffWithMaxRetries(2)` y publicación automática en tópicos `.DLT` inspeccionables/reprocesables desde la Consola TI.
+
+---
+
+## 6. Puesta en Marcha
+
+### A. Desarrollo Local
 ```bash
 cp .env.example .env
-```
-*(Si estás desplegando en AWS, puedes usar `./configure-lab.sh` para ingresar las credenciales de RDS y Cognito de forma guiada).*
-
-### Paso 2: Levantar todos los servicios con Docker
-```bash
-docker compose up --build -d
+# Ajustar variables en .env (SPRING_PROFILES_ACTIVE=dev para entorno local sin IDaaS cloud)
+docker compose up -d --build
 ```
 
-### Paso 3: Verificar que todo esté funcionando
-```bash
-# Ver estado de los contenedores
-docker compose ps
+### B. Despliegue en AWS en Alta Disponibilidad (HA)
+1. Generar `.env` de forma guiada con el asistente (soporta `prod`, endpoint RDS o `postgres`, `DYNAMODB_ENDPOINT` vacío para usar DynamoDB real vía `LabInstanceProfile`, Entra ID, Cognito, Webpay y RabbitMQ):
+   ```bash
+   chmod +x configure-lab.sh
+   ./configure-lab.sh
+   ```
+2. Levantar el stack completo con el overlay HA (`docker-compose.ha.yml`):
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.ha.yml up -d --build \
+     postgres rabbitmq rabbitmq-2 zookeeper zookeeper-2 zookeeper-3 \
+     kafka kafka-2 kafka-3 kafka-ui \
+     pedidos-service productos-service carrito-service notifications-service \
+     envios-service pagos-service analytics-recommendations-service cupones-service frontend
+   ```
+3. Verificar estado y paneles:
+   - `docker compose ps`
+   - **Kafka-UI:** `http://<HOST>:8090`
+   - **RabbitMQ Management:** `http://<HOST>:15672` y `http://<HOST>:15673`
 
-# Monitorear logs en vivo
-docker compose logs -f
-```
+### C. Pruebas y Colección Postman
+- **Suite unitaria e integración backend (9 módulos Maven):**
+  ```bash
+  mvn test -B
+  ```
+- La colección lista para importar con los flujos REST, API Gateway, Webpay Plus, Antifraude, Kafka Admin y RabbitMQ CRUD se encuentra en el workspace padre bajo `PostmanCollection/Pedidos360_Postman_Collection.json`.
 
 ---
 
-## 5. Resumen de Variables de Entorno (`.env`)
+## 7. Variables de Entorno Clave (`.env`)
 
-| Variable | Para qué sirve | Ejemplo |
+| Variable | Propósito | Ejemplo |
 |---|---|---|
-| `SPRING_PROFILES_ACTIVE` | Modo de seguridad (`dev` para pruebas locales, `prod` para AWS con validación JWT) | `prod` |
-| `DB_HOST` | Servidor de base de datos (`postgres` en local o endpoint de RDS en AWS) | `pedidos360-db.xxxx.us-east-1.rds.amazonaws.com` |
-| `DB_PORT` | Puerto de PostgreSQL | `5432` |
-| `DB_NAME` | Nombre de la base de datos | `pedidos360` |
-| `DB_USERNAME` | Usuario de la base de datos | `postgres` |
-| `DB_PASSWORD` | Contraseña de la base de datos | `<TU_PASSWORD_RDS>` |
-| `RABBITMQ_USER` | Usuario para el broker RabbitMQ | `guest` |
-| `RABBITMQ_PASS` | Contraseña para RabbitMQ | `<TU_PASSWORD_RABBITMQ>` |
-| `MAIL_USERNAME` | Correo remitente para envío de boletas | `correo@gmail.com` |
-| `MAIL_PASSWORD` | Clave de aplicación de Gmail (16 dígitos) | `<APP_PASSWORD_16_DIGITOS>` |
-| `JWT_ISSUER` | Emisor de tokens Microsoft Entra ID | `https://login.microsoftonline.com/<TENANT_ID>/v2.0` |
-| `JWT_AUDIENCE` | Audiencia de la API en Entra ID | `api://<CLIENT_ID>,<CLIENT_ID>` |
-| `COGNITO_USER_POOL_ID` | Identificador del User Pool de AWS Cognito | `us-east-1_AbCdEf123` |
-| `COGNITO_CLIENT_ID` | App Client ID de AWS Cognito | `1a2b3c4d5e6f7g8h9i0j` |
-| `CORS_ALLOWED_ORIGINS` | URLs autorizadas para llamar a las APIs (frontend / CloudFront) | `https://<id>.cloudfront.net,http://<IP-EC2>` |
+| `SPRING_PROFILES_ACTIVE` | `prod` activa validación JWT/roles en Spring Security; `dev` permite pruebas locales abiertas | `prod` |
+| `DB_HOST`, `DB_PORT`, `DB_NAME` | Host (`postgres` en Docker o endpoint Amazon RDS), puerto y base PostgreSQL | `postgres` / `5432` / `pedidos360` |
+| `AWS_REGION`, `DYNAMODB_ENDPOINT` | Región AWS; vacío (`""`) conecta a Amazon DynamoDB real vía IAM Instance Profile | `us-east-1` / `""` |
+| `JWT_ISSUER`, `JWT_AUDIENCE` | Issuer v2 y audiencia registrados en Microsoft Entra ID | `https://login.microsoftonline.com/<TENANT>/v2.0` |
+| `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `COGNITO_ISSUER` | Configuración del User Pool y App Client SPA de AWS Cognito | `us-east-1_xxxxx` |
+| `WEBPAY_COMMERCE_CODE`, `WEBPAY_RETURN_URL` | Código de comercio de integración Transbank y URL de retorno en frontend | `597055555532` / `https://<API_GW>/pedidos` |
+| `RABBITMQ_USER`, `RABBITMQ_PASS`, `RABBITMQ_ERLANG_COOKIE` | Credenciales y cookie compartida para unir `rabbitmq` y `rabbitmq-2` en clúster | `p360admin` |
+| `MAIL_USERNAME`, `MAIL_PASSWORD` | Cuenta SMTP Gmail y App Password para envío de boletas | `<CORREO_SMTP>` |
+| `CORS_ALLOWED_ORIGINS` | Orígenes HTTPS/HTTP autorizados (API Gateway, IP EC2, localhost) | `https://<ID>.execute-api.us-east-1.amazonaws.com` |
+
+---
+
+<div align="center">
+
+*Nota: la infraestructura AWS opera sobre AWS Academy Learner Lab; las instancias pueden encontrarse detenidas entre sesiones de demostración.*
+
+**Héctor Aguila** · [GitHub](https://github.com/HecAguilaV) · [Frontend](https://github.com/HecAguilaV/pedidos360-frontend)
+
+</div>
