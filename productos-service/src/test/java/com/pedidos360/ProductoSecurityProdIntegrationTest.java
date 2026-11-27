@@ -41,6 +41,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -170,6 +172,58 @@ class ProductoSecurityProdIntegrationTest {
                 .isInstanceOf(BadJwtException.class);
         assertThatThrownBy(() -> decoder.decode(sign(trustedKey, base(FOREIGN_POOL, "hacker"))))
                 .isInstanceOf(BadJwtException.class);
+    }
+
+    @Test
+    void shouldAllowOnlyAdminsToUpdateProductAndAdjustStockWithoutGoingNegative() throws Exception {
+        Producto item = productoRepository.findByCodigo("PROD-001").orElseThrow();
+        String customer = sign(trustedKey, base(cognitoIssuer, "customer-1"));
+        String admin = sign(trustedKey, base(azureIssuer, "azure-admin").audience(AUDIENCE)
+                .claim("roles", List.of("Administrador")));
+
+        // Customer cannot adjust stock or edit product -> 403 Forbidden
+        mockMvc.perform(put("/api/v1/productos/" + item.getId() + "/stock")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + customer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"delta\":5}"))
+                .andExpect(status().isForbidden());
+
+        // Admin sets stock to 0, then increments (+3) and decrements (-1), and rejects negative (-10)
+        mockMvc.perform(put("/api/v1/productos/" + item.getId() + "/stock")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stock\":0}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stock").value(0));
+
+        mockMvc.perform(put("/api/v1/productos/" + item.getId() + "/stock")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"delta\":3}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stock").value(3));
+
+        mockMvc.perform(put("/api/v1/productos/" + item.getId() + "/stock")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"delta\":-1}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stock").value(2));
+
+        mockMvc.perform(put("/api/v1/productos/" + item.getId() + "/stock")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"delta\":-10}"))
+                .andExpect(status().isBadRequest());
+
+        // Admin updates full product details
+        mockMvc.perform(put("/api/v1/productos/" + item.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"codigo\":\"PROD-001\",\"nombre\":\"Laptop Pro Actualizada\",\"descripcion\":\"Reposición interna\",\"precio\":1399990,\"stock\":12}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nombre").value("Laptop Pro Actualizada"))
+                .andExpect(jsonPath("$.stock").value(12));
     }
 
     private void assertCreateStatus(String token, String body, int expected) throws Exception {
