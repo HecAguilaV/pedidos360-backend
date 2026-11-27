@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -41,6 +43,8 @@ class EnviosServiceApplicationTests {
         verify(repository, times(1)).save(captor.capture());
         assertEquals("TRACK-2026-00007", captor.getValue().getNumeroGuia());
         assertEquals("PREPARANDO_PAQUETE", captor.getValue().getEstado());
+        assertTrue(captor.getValue().getDireccionEntrega().contains("Chile") || captor.getValue().getDireccionEntrega().contains("Los ") || captor.getValue().getDireccionEntrega().contains("Biobío") || captor.getValue().getDireccionEntrega().contains("Araucanía") || captor.getValue().getDireccionEntrega().contains("Valparaíso"));
+        assertFalse(captor.getValue().getDireccionEntrega().contains("Santiago"));
     }
 
     @Test
