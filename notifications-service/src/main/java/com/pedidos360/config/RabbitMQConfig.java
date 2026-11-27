@@ -23,6 +23,12 @@ public class RabbitMQConfig {
     public static final String NOTIFICATIONS_DLQ = "order-notifications.dlq";
     public static final String ROUTING_KEY_PATTERN = "orden.*";
 
+    public static final String PAYMENTS_DIRECT_EXCHANGE = "payments.direct.exchange";
+    public static final String PAYMENTS_DLX = "payments.dlx";
+    public static final String PAYMENT_NOTIFICATIONS_QUEUE = "payment-notifications";
+    public static final String PAYMENT_NOTIFICATIONS_DLQ = "payment-notifications.dlq";
+    public static final String ROUTING_KEY_PAYMENT_PROCESSED = "pago.procesado";
+
     @Bean
     public TopicExchange ordersExchange() {
         return new TopicExchange(ORDERS_EXCHANGE, true, false);
@@ -31,6 +37,16 @@ public class RabbitMQConfig {
     @Bean
     public DirectExchange ordersDlx() {
         return new DirectExchange(ORDERS_DLX, true, false);
+    }
+
+    @Bean
+    public DirectExchange paymentsDirectExchange() {
+        return new DirectExchange(PAYMENTS_DIRECT_EXCHANGE, true, false);
+    }
+
+    @Bean
+    public DirectExchange paymentsDlx() {
+        return new DirectExchange(PAYMENTS_DLX, true, false);
     }
 
     @Bean
@@ -47,6 +63,19 @@ public class RabbitMQConfig {
     }
 
     @Bean
+    public Queue paymentNotificationsQueue() {
+        return QueueBuilder.durable(PAYMENT_NOTIFICATIONS_QUEUE)
+                .deadLetterExchange(PAYMENTS_DLX)
+                .deadLetterRoutingKey(PAYMENT_NOTIFICATIONS_DLQ)
+                .build();
+    }
+
+    @Bean
+    public Queue paymentNotificationsDlq() {
+        return QueueBuilder.durable(PAYMENT_NOTIFICATIONS_DLQ).build();
+    }
+
+    @Bean
     public Binding notificationsBinding(
             @Qualifier("notificationsQueue") Queue notificationsQueue,
             TopicExchange ordersExchange) {
@@ -58,6 +87,20 @@ public class RabbitMQConfig {
             @Qualifier("notificationsDlq") Queue notificationsDlq,
             @Qualifier("ordersDlx") DirectExchange ordersDlx) {
         return BindingBuilder.bind(notificationsDlq).to(ordersDlx).with(NOTIFICATIONS_DLQ);
+    }
+
+    @Bean
+    public Binding paymentNotificationsBinding(
+            @Qualifier("paymentNotificationsQueue") Queue paymentNotificationsQueue,
+            @Qualifier("paymentsDirectExchange") DirectExchange paymentsDirectExchange) {
+        return BindingBuilder.bind(paymentNotificationsQueue).to(paymentsDirectExchange).with(ROUTING_KEY_PAYMENT_PROCESSED);
+    }
+
+    @Bean
+    public Binding paymentNotificationsDlqBinding(
+            @Qualifier("paymentNotificationsDlq") Queue paymentNotificationsDlq,
+            @Qualifier("paymentsDlx") DirectExchange paymentsDlx) {
+        return BindingBuilder.bind(paymentNotificationsDlq).to(paymentsDlx).with(PAYMENT_NOTIFICATIONS_DLQ);
     }
 
     @Bean

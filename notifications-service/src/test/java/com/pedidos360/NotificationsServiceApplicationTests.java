@@ -1,13 +1,28 @@
 package com.pedidos360;
 
+import com.pedidos360.event.OrdenCreadaEvent;
+import com.pedidos360.event.PagoProcesadoEvent;
+import com.pedidos360.listener.OrderNotificationListener;
+import com.pedidos360.listener.PaymentNotificationListener;
+import com.pedidos360.service.EmailService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -71,6 +86,50 @@ class NotificationsServiceApplicationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.exito").value(true))
                 .andExpect(jsonPath("$.asunto").value("Alerta <Stock & Pagos>"));
+    }
+
+    @Test
+    void shouldSendPendingEmailForPendienteWebpayAndPaidReceiptOnlyAfterPagoProcesadoApproved() {
+        EmailService emailSpy = spy(new EmailService(mock(JavaMailSender.class)));
+        OrderNotificationListener orderListener = new OrderNotificationListener(emailSpy);
+        PaymentNotificationListener paymentListener = new PaymentNotificationListener(emailSpy, orderListener);
+
+        OrdenCreadaEvent pendingOrder = new OrdenCreadaEvent(
+                901L,
+                "Hector Aguila",
+                "he.aguila@duocuc.cl",
+                new BigDecimal("19990"),
+                "PENDIENTE_WEBPAY",
+                List.of(new OrdenCreadaEvent.ItemOrdenEvent("PROD-002", "Mouse Pro", 1, new BigDecimal("19990"))),
+                LocalDateTime.now()
+        );
+
+        orderListener.onOrderCreated(pendingOrder);
+        verify(emailSpy).sendOrderPendingPaymentEmail(pendingOrder);
+        verify(emailSpy, never()).sendOrderReceiptEmail(pendingOrder);
+        assertThat(orderListener.getOrderContext(901L)).isNotNull();
+
+        PagoProcesadoEvent approvedPayment = new PagoProcesadoEvent(
+                55L,
+                901L,
+                "tok-wp-901",
+                "Hector Aguila",
+                new BigDecimal("19990"),
+                "APROBADO",
+                "AUTH-901",
+                LocalDateTime.now()
+        );
+
+        paymentListener.onPaymentProcessed(approvedPayment);
+        verify(emailSpy).sendPaymentConfirmedReceiptEmail(
+                901L,
+                "Hector Aguila",
+                "he.aguila@duocuc.cl",
+                new BigDecimal("19990"),
+                pendingOrder.items(),
+                "AUTH-901"
+        );
+        assertThat(orderListener.getOrderContext(901L)).isNull();
     }
 }
 

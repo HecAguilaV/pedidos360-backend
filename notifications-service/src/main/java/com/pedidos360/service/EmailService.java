@@ -48,6 +48,83 @@ public class EmailService {
         return sendHtmlEmail(recipient, subject, htmlContent);
     }
 
+    public boolean sendOrderPendingPaymentEmail(OrdenCreadaEvent event) {
+        String recipient = (event.clienteEmail() != null && !event.clienteEmail().isBlank())
+                ? sanitizeParam(event.clienteEmail())
+                : "cliente@pedidos360.cl";
+
+        String subject = "Pedido por Confirmar (Pendiente de Pago) - Pedidos360 #" + event.orderId();
+        String htmlContent = buildOrderEmailHtml(
+                event.orderId(),
+                event.cliente(),
+                recipient,
+                event.total(),
+                event.items(),
+                "Confirmación de Pedido Registrado (CLP)",
+                "PENDIENTE DE PAGO",
+                "#fef3c7",
+                "#92400e",
+                "TOTAL DEL PEDIDO (CLP):",
+                "Tu orden fue registrada y está pendiente de pago en Webpay. Recibirás tu boleta electrónica pagada en cuanto se apruebe la transacción."
+        );
+
+        return sendHtmlEmail(recipient, subject, htmlContent);
+    }
+
+    public boolean sendPaymentConfirmedReceiptEmail(
+            Long orderId,
+            String clientName,
+            String recipient,
+            BigDecimal total,
+            List<OrdenCreadaEvent.ItemOrdenEvent> items,
+            String authorizationCode) {
+        String cleanRecipient = sanitizeParam(recipient);
+        String subject = "Boleta Electrónica de Compra - Pedidos360 #" + orderId;
+        String authNote = (authorizationCode != null && !authorizationCode.isBlank())
+                ? "Pago confirmado exitosamente (Cód. Autorización: " + HtmlUtils.htmlEscape(authorizationCode) + "). Puedes seguir el estado de tu despacho en la sección Seguimiento."
+                : "Gracias por tu compra en Pedidos360. Puedes seguir el estado de tu despacho en la sección Seguimiento.";
+        String htmlContent = buildOrderEmailHtml(
+                orderId,
+                clientName,
+                cleanRecipient,
+                total,
+                items,
+                "Boleta Electrónica de Compra (CLP)",
+                "PAGADO",
+                "#ecfdf5",
+                "#047857",
+                "TOTAL PAGADO (CLP):",
+                authNote
+        );
+
+        return sendHtmlEmail(cleanRecipient, subject, htmlContent);
+    }
+
+    public boolean sendPaymentRejectedEmail(
+            Long orderId,
+            String clientName,
+            String recipient,
+            BigDecimal total,
+            List<OrdenCreadaEvent.ItemOrdenEvent> items) {
+        String cleanRecipient = sanitizeParam(recipient);
+        String subject = "Pago No Aprobado - Pedidos360 #" + orderId;
+        String htmlContent = buildOrderEmailHtml(
+                orderId,
+                clientName,
+                cleanRecipient,
+                total,
+                items,
+                "Notificación de Pago (CLP)",
+                "PAGO RECHAZADO",
+                "#fee2e2",
+                "#b91c1c",
+                "MONTO INTENTADO (CLP):",
+                "La transacción no fue aprobada y no se realizó ningún cargo. Puedes reintentar el pago desde Mis Compras en Pedidos360."
+        );
+
+        return sendHtmlEmail(cleanRecipient, subject, htmlContent);
+    }
+
     public boolean sendDirectEmail(String recipient, String subject, String clientName, Long orderId, BigDecimal total, List<OrdenCreadaEvent.ItemOrdenEvent> items) {
         String cleanRecipient = sanitizeParam(recipient);
         String cleanSubject = sanitizeParam(subject);
@@ -131,6 +208,33 @@ public class EmailService {
     }
 
     private String buildReceiptHtml(Long orderId, String clientName, String recipient, BigDecimal total, List<OrdenCreadaEvent.ItemOrdenEvent> items) {
+        return buildOrderEmailHtml(
+                orderId,
+                clientName,
+                recipient,
+                total,
+                items,
+                "Boleta Electrónica de Compra (CLP)",
+                "PAGADO",
+                "#ecfdf5",
+                "#047857",
+                "TOTAL PAGADO (CLP):",
+                "Gracias por tu compra en Pedidos360. Puedes seguir el estado de tu despacho en la sección Seguimiento."
+        );
+    }
+
+    private String buildOrderEmailHtml(
+            Long orderId,
+            String clientName,
+            String recipient,
+            BigDecimal total,
+            List<OrdenCreadaEvent.ItemOrdenEvent> items,
+            String headerSubtitle,
+            String statusBadgeText,
+            String badgeBgColor,
+            String badgeTextColor,
+            String totalLabel,
+            String footerText) {
         BigDecimal grossTotal = total != null ? total.setScale(0, RoundingMode.HALF_UP) : BigDecimal.ZERO;
         BigDecimal netAmount = grossTotal.divide(new BigDecimal("1.19"), 0, RoundingMode.HALF_UP);
         BigDecimal ivaAmount = grossTotal.subtract(netAmount);
@@ -166,7 +270,7 @@ public class EmailService {
                 <div style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); border: 1px solid #e2e8f0;">
                     <div style="background: #0f172a; padding: 28px; color: #ffffff; text-align: center;">
                         <h1 style="margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.5px;">Pedidos360</h1>
-                        <p style="margin: 4px 0 0 0; font-size: 13px; color: #94a3b8;">Boleta Electrónica de Compra (CLP)</p>
+                        <p style="margin: 4px 0 0 0; font-size: 13px; color: #94a3b8;">%s</p>
                     </div>
 
                     <div style="padding: 24px; border-bottom: 1px solid #f1f5f9;">
@@ -177,7 +281,7 @@ public class EmailService {
                             </tr>
                             <tr>
                                 <td style="font-size: 13px; color: #64748b; padding-top: 6px;">Correo: <strong style="color: #0f172a;">%s</strong></td>
-                                <td style="font-size: 13px; color: #64748b; padding-top: 6px; text-align: right;">Estado: <span style="background: #ecfdf5; color: #047857; padding: 2px 8px; border-radius: 9999px; font-weight: 600; font-size: 12px;">PAGADO</span></td>
+                                <td style="font-size: 13px; color: #64748b; padding-top: 6px; text-align: right;">Estado: <span style="background: %s; color: %s; padding: 2px 8px; border-radius: 9999px; font-weight: 600; font-size: 12px;">%s</span></td>
                             </tr>
                         </table>
                     </div>
@@ -206,7 +310,7 @@ public class EmailService {
                                     <td style="padding: 4px 12px 10px 12px; font-size: 13px; color: #0f172a; text-align: right;">%s</td>
                                 </tr>
                                 <tr style="border-top: 1px solid #e2e8f0;">
-                                    <td colspan="3" style="padding: 12px; font-size: 15px; font-weight: bold; color: #0f172a; text-align: right;">TOTAL PAGADO (CLP):</td>
+                                    <td colspan="3" style="padding: 12px; font-size: 15px; font-weight: bold; color: #0f172a; text-align: right;">%s</td>
                                     <td style="padding: 12px; font-size: 18px; font-weight: 800; color: #0f172a; text-align: right;">%s</td>
                                 </tr>
                             </tfoot>
@@ -214,18 +318,24 @@ public class EmailService {
                     </div>
 
                     <div style="background: #f8fafc; padding: 18px; text-align: center; border-top: 1px solid #e2e8f0;">
-                        <p style="margin: 0; font-size: 13px; color: #64748b;">Gracias por tu compra en Pedidos360. Puedes seguir el estado de tu despacho en la sección Seguimiento.</p>
+                        <p style="margin: 0; font-size: 13px; color: #64748b;">%s</p>
                     </div>
                 </div>
             </body>
             </html>
         """,
+                HtmlUtils.htmlEscape(headerSubtitle),
                 orderId != null ? orderId : 1001L,
                 HtmlUtils.htmlEscape(clientName != null ? clientName : ""),
                 HtmlUtils.htmlEscape(recipient != null ? recipient : ""),
+                badgeBgColor,
+                badgeTextColor,
+                HtmlUtils.htmlEscape(statusBadgeText),
                 itemsRows.toString(),
                 formatClp(netAmount),
                 formatClp(ivaAmount),
-                formatClp(grossTotal));
+                HtmlUtils.htmlEscape(totalLabel),
+                formatClp(grossTotal),
+                footerText);
     }
 }

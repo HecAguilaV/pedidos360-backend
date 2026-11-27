@@ -9,6 +9,7 @@ import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.pedidos360.config.SecurityConfig;
+import com.pedidos360.model.Pedido;
 import com.pedidos360.repository.PedidoRepository;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
@@ -28,6 +29,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.io.OutputStream;
+import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -38,6 +40,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
@@ -147,6 +150,46 @@ class PedidoSecurityProdIntegrationTest {
                 .isInstanceOf(BadJwtException.class);
         assertThatThrownBy(() -> decoder.decode(sign(trustedKey, base(FOREIGN_POOL, "hacker"))))
                 .isInstanceOf(BadJwtException.class);
+    }
+
+    @Test
+    void shouldIsolateOrdersPerCustomerWhileAllowingStaffToViewAll() throws Exception {
+        Pedido anaOrder = new Pedido("Ana Perez", "PAGADO", new BigDecimal("50000"));
+        anaOrder.setClienteEmail("ana@duocuc.cl");
+        anaOrder = pedidoRepository.save(anaOrder);
+
+        Pedido bobOrder = new Pedido("Bob Silva", "PENDIENTE_WEBPAY", new BigDecimal("75000"));
+        bobOrder.setClienteEmail("bob@duocuc.cl");
+        bobOrder = pedidoRepository.save(bobOrder);
+
+        String anaToken = sign(trustedKey, base(cognitoIssuer, "sub-ana").claim("email", "ana@duocuc.cl"));
+        String bobToken = sign(trustedKey, base(cognitoIssuer, "sub-bob").claim("email", "bob@duocuc.cl"));
+        String dispatcherToken = sign(trustedKey, base(cognitoIssuer, "disp-1").claim("cognito:groups", List.of("Despachador")));
+
+        // Ana only sees her own order in GET /api/v1/pedidos
+        mockMvc.perform(get("/api/v1/pedidos").header(HttpHeaders.AUTHORIZATION, "Bearer " + anaToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].clienteEmail").value("ana@duocuc.cl"));
+
+        // Bob only sees his own order in GET /api/v1/pedidos
+        mockMvc.perform(get("/api/v1/pedidos").header(HttpHeaders.AUTHORIZATION, "Bearer " + bobToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].clienteEmail").value("bob@duocuc.cl"));
+
+        // Ana cannot read Bob's order by ID -> 403 Forbidden
+        mockMvc.perform(get("/api/v1/pedidos/" + bobOrder.getId()).header(HttpHeaders.AUTHORIZATION, "Bearer " + anaToken))
+                .andExpect(status().isForbidden());
+
+        // Ana can read her own order by ID
+        mockMvc.perform(get("/api/v1/pedidos/" + anaOrder.getId()).header(HttpHeaders.AUTHORIZATION, "Bearer " + anaToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.clienteEmail").value("ana@duocuc.cl"));
+
+        // Dispatcher & Admin see all orders including both Ana's and Bob's
+        mockMvc.perform(get("/api/v1/pedidos/" + bobOrder.getId()).header(HttpHeaders.AUTHORIZATION, "Bearer " + dispatcherToken))
+                .andExpect(status().isOk());
     }
 
     private void assertListStatus(String token, int expected) throws Exception {

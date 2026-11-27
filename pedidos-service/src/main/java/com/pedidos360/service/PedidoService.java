@@ -45,6 +45,14 @@ public class PedidoService {
     }
 
     @Transactional(readOnly = true)
+    public List<Pedido> findByClienteEmails(java.util.Collection<String> normalizedEmails) {
+        if (normalizedEmails == null || normalizedEmails.isEmpty()) {
+            return List.of();
+        }
+        return pedidoRepository.findByClienteEmailInIgnoreCase(normalizedEmails);
+    }
+
+    @Transactional(readOnly = true)
     public Optional<Pedido> findById(Long id) {
         return pedidoRepository.findById(id);
     }
