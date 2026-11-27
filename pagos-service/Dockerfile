@@ -7,7 +7,7 @@ COPY src ./src
 RUN mvn clean package -B
 
 # Runtime stage
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:21-jre
 WORKDIR /app
 COPY --from=builder /app/target/pagos-service-*.jar app.jar
 EXPOSE 8086
