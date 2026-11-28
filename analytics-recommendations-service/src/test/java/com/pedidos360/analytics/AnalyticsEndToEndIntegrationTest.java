@@ -14,7 +14,10 @@ import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
@@ -69,6 +72,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 )
 @ActiveProfiles("dev")
 @DirtiesContext
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class AnalyticsEndToEndIntegrationTest {
 
     @LocalServerPort
@@ -84,6 +88,7 @@ class AnalyticsEndToEndIntegrationTest {
     private ObjectMapper objectMapper;
 
     @Test
+    @Order(1)
     void shouldProcessClickstreamOverRealKafkaComputeWeightedTop5AndPushLiveWebSocketFrames() throws Exception {
         BlockingQueue<String> wsFrames = new LinkedBlockingQueue<>();
         StandardWebSocketClient wsClient = new StandardWebSocketClient();
@@ -120,7 +125,7 @@ class AnalyticsEndToEndIntegrationTest {
             assertThat(latestSnapshot.get("recentEvents").size()).isGreaterThanOrEqualTo(1);
             assertThat(latestSnapshot.get("recentEvents").get(0).get("offset").asLong()).isGreaterThanOrEqualTo(0L);
 
-            // 5. Verify exact weighted ranking + category-affinity boost for unseen PROD-004 ("Monitores": 3.0*0.5 + 1.0*0.25 = 1.75)
+            // 5. Verify Top-3 recommendations ranked by interaction count (tie broken by weight: PROD-003=3.0 > PROD-002=2.0 > PROD-001=1.0)
             ResponseEntity<List<RecomendacionEntity>> recResp = restTemplate.exchange(
                     "/api/v1/analytics/recomendaciones?userId=" + userId,
                     HttpMethod.GET,
@@ -129,21 +134,21 @@ class AnalyticsEndToEndIntegrationTest {
             );
             assertThat(recResp.getStatusCode()).isEqualTo(HttpStatus.OK);
             List<RecomendacionEntity> recs = recResp.getBody();
-            assertThat(recs).isNotNull().hasSizeGreaterThanOrEqualTo(4);
+            assertThat(recs).isNotNull().hasSize(3);
             assertThat(recs.get(0).getItemId()).isEqualTo("PROD-003");
+            assertThat(recs.get(0).getInteractions()).isEqualTo(1L);
             assertThat(recs.get(0).getScore()).isEqualTo(3.0);
             assertThat(recs.get(1).getItemId()).isEqualTo("PROD-002");
             assertThat(recs.get(1).getScore()).isEqualTo(2.0);
-            assertThat(recs.get(2).getItemId()).isEqualTo("PROD-004");
-            assertThat(recs.get(2).getScore()).isEqualTo(1.75);
-            assertThat(recs.get(3).getItemId()).isEqualTo("PROD-001");
-            assertThat(recs.get(3).getScore()).isEqualTo(1.0);
+            assertThat(recs.get(2).getItemId()).isEqualTo("PROD-001");
+            assertThat(recs.get(2).getScore()).isEqualTo(1.0);
         } finally {
             wsSession.close();
         }
     }
 
     @Test
+    @Order(2)
     void shouldRouteCorruptBytesAndInvalidJsonToRealDltWithoutBlockingSubsequentMessages() throws Exception {
         Map<String, Object> consumerProps = KafkaTestUtils.consumerProps(
                 "dlt-verifier-" + UUID.randomUUID(), "false", embeddedKafkaBroker
@@ -194,6 +199,7 @@ class AnalyticsEndToEndIntegrationTest {
     }
 
     @Test
+    @Order(3)
     void shouldCreateModifyInspectConsumerGroupsAndDeleteTopicsAgainstRealKafkaBroker() throws Exception {
         String topicName = "ep5-topic-" + UUID.randomUUID().toString().substring(0, 6);
 

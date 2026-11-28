@@ -28,7 +28,11 @@ import java.util.concurrent.atomic.AtomicLong;
 public class AnalyticsProcessorService {
 
     private static final int MAX_RECENT_ITEMS = 15;
-    private static final int TOP_LIMIT = 5;
+    private static final int TOP_LIMIT = 3;
+    private static final Comparator<ProductAccumulator> RECOMMENDATION_ORDER =
+            Comparator.comparingLong(ProductAccumulator::interactions).reversed()
+                    .thenComparing(Comparator.comparingDouble(ProductAccumulator::score).reversed())
+                    .thenComparing(ProductAccumulator::itemId);
 
     private final DynamoDbAnalyticsStore dynamoStore;
     private final AnalyticsWebSocketHandler webSocketHandler;
@@ -72,11 +76,12 @@ public class AnalyticsProcessorService {
         }
 
         long now = event.timestamp() != null ? event.timestamp() : System.currentTimeMillis();
+        String normalizedClient = event.clientId().trim();
         String normalizedAction = event.action().trim().toLowerCase();
         double weight = event.weight() != null && event.weight() > 0 ? event.weight() : resolveWeight(normalizedAction);
 
         InteraccionEntity entity = new InteraccionEntity();
-        entity.setClientId(event.clientId().trim());
+        entity.setClientId(normalizedClient);
         entity.setTimestamp(now);
         entity.setItemId(event.itemId().trim());
         entity.setItemName(!isBlank(event.itemName()) ? event.itemName().trim() : event.itemId().trim());
@@ -94,20 +99,22 @@ public class AnalyticsProcessorService {
             default -> totalViews.incrementAndGet();
         }
 
-        globalProductScores.compute(entity.getItemId(), (id, existing) -> {
-            if (existing == null) {
-                return new ProductAccumulator(id, entity.getItemName(), entity.getCategory(), 1L, weight);
-            }
-            return new ProductAccumulator(
-                    id,
-                    !isBlank(entity.getItemName()) ? entity.getItemName() : existing.itemName,
-                    !isBlank(entity.getCategory()) ? entity.getCategory() : existing.category,
-                    existing.interactions + 1L,
-                    existing.score + weight
-            );
-        });
+        if (isRecommendationEligible(entity.getClientId(), entity.getItemId(), entity.getCategory(), normalizedAction)) {
+            globalProductScores.compute(entity.getItemId(), (id, existing) -> {
+                if (existing == null) {
+                    return new ProductAccumulator(id, entity.getItemName(), entity.getCategory(), 1L, weight);
+                }
+                return new ProductAccumulator(
+                        id,
+                        !isBlank(entity.getItemName()) ? entity.getItemName() : existing.itemName,
+                        !isBlank(entity.getCategory()) ? entity.getCategory() : existing.category,
+                        existing.interactions + 1L,
+                        existing.score + weight
+                );
+            });
 
-        recomputeRecommendations(entity.getClientId(), now);
+            recomputeRecommendations(entity.getClientId(), now);
+        }
 
         pushRecentTelemetry(new StreamTelemetryEvent(
                 topic,
@@ -168,12 +175,15 @@ public class AnalyticsProcessorService {
         if (!isBlank(userId)) {
             List<RecomendacionEntity> cached = userRecommendationsCache.get(userId.trim());
             if (cached != null && !cached.isEmpty()) {
-                return cached;
+                return filterValidRecommendations(cached);
             }
             List<RecomendacionEntity> fromDynamo = dynamoStore.findRecommendationsByClient(userId.trim());
             if (!fromDynamo.isEmpty()) {
-                userRecommendationsCache.put(userId.trim(), fromDynamo);
-                return fromDynamo;
+                List<RecomendacionEntity> filtered = filterValidRecommendations(fromDynamo);
+                if (!filtered.isEmpty()) {
+                    userRecommendationsCache.put(userId.trim(), filtered);
+                    return filtered;
+                }
             }
         }
         return buildGlobalFallbackRecommendations();
@@ -181,7 +191,7 @@ public class AnalyticsProcessorService {
 
     public AnalyticsMetricsSnapshot buildSnapshot() {
         List<TopProductMetric> topProducts = globalProductScores.values().stream()
-                .sorted(Comparator.comparingDouble(ProductAccumulator::score).reversed())
+                .sorted(RECOMMENDATION_ORDER)
                 .limit(TOP_LIMIT)
                 .map(acc -> new TopProductMetric(acc.itemId, acc.itemName, acc.category, acc.interactions, acc.score))
                 .toList();
@@ -207,9 +217,11 @@ public class AnalyticsProcessorService {
         }
 
         Map<String, ProductAccumulator> userScores = new HashMap<>();
-        Map<String, Double> categoryAffinity = new HashMap<>();
 
         for (InteraccionEntity item : history) {
+            if (!isProductRecordEligible(item.getItemId(), item.getCategory(), item.getAction())) {
+                continue;
+            }
             double w = item.getWeight() != null ? item.getWeight() : 1.0;
             userScores.compute(item.getItemId(), (id, existing) -> {
                 if (existing == null) {
@@ -217,27 +229,16 @@ public class AnalyticsProcessorService {
                 }
                 return new ProductAccumulator(id, item.getItemName(), item.getCategory(), existing.interactions + 1L, existing.score + w);
             });
-            categoryAffinity.merge(item.getCategory(), w, Double::sum);
         }
 
+        // Merge real storewide interaction counts so every click/cart/purchase counts naturally
         for (ProductAccumulator globalItem : globalProductScores.values()) {
-            if (!userScores.containsKey(globalItem.itemId)) {
-                double catBoost = categoryAffinity.getOrDefault(globalItem.category, 0.0) * 0.5;
-                double combinedScore = catBoost + (globalItem.score * 0.25);
-                if (combinedScore > 0) {
-                    userScores.put(globalItem.itemId, new ProductAccumulator(
-                            globalItem.itemId,
-                            globalItem.itemName,
-                            globalItem.category,
-                            globalItem.interactions,
-                            combinedScore
-                    ));
-                }
-            }
+            userScores.merge(globalItem.itemId(), globalItem, (existing, global) ->
+                    global.interactions() >= existing.interactions() ? global : existing);
         }
 
         List<ProductAccumulator> ranked = userScores.values().stream()
-                .sorted(Comparator.comparingDouble(ProductAccumulator::score).reversed())
+                .sorted(RECOMMENDATION_ORDER)
                 .limit(TOP_LIMIT)
                 .toList();
 
@@ -251,6 +252,7 @@ public class AnalyticsProcessorService {
             rec.setItemName(acc.itemName);
             rec.setCategory(acc.category);
             rec.setScore(Math.round(acc.score * 100.0) / 100.0);
+            rec.setInteractions(acc.interactions);
             rec.setUpdatedAt(updatedAt);
             entities.add(rec);
         }
@@ -261,7 +263,7 @@ public class AnalyticsProcessorService {
 
     private List<RecomendacionEntity> buildGlobalFallbackRecommendations() {
         List<ProductAccumulator> ranked = globalProductScores.values().stream()
-                .sorted(Comparator.comparingDouble(ProductAccumulator::score).reversed())
+                .sorted(RECOMMENDATION_ORDER)
                 .limit(TOP_LIMIT)
                 .toList();
         List<RecomendacionEntity> result = new ArrayList<>();
@@ -275,10 +277,41 @@ public class AnalyticsProcessorService {
             rec.setItemName(acc.itemName);
             rec.setCategory(acc.category);
             rec.setScore(Math.round(acc.score * 100.0) / 100.0);
+            rec.setInteractions(acc.interactions);
             rec.setUpdatedAt(now);
             result.add(rec);
         }
         return result;
+    }
+
+    private List<RecomendacionEntity> filterValidRecommendations(List<RecomendacionEntity> source) {
+        return source.stream()
+                .filter(rec -> isProductRecordEligible(rec.getItemId(), rec.getCategory(), null))
+                .limit(TOP_LIMIT)
+                .toList();
+    }
+
+    static boolean isRecommendationEligible(String clientId, String itemId, String category, String action) {
+        if (!isBlank(clientId) && clientId.trim().toLowerCase().startsWith("load-user-")) {
+            return false;
+        }
+        return isProductRecordEligible(itemId, category, action);
+    }
+
+    static boolean isProductRecordEligible(String itemId, String category, String action) {
+        if (!isBlank(action) && action.trim().equalsIgnoreCase("coupon_apply")) {
+            return false;
+        }
+        if (!isBlank(itemId) && itemId.trim().toUpperCase().startsWith("COUPON-")) {
+            return false;
+        }
+        if (!isBlank(category)) {
+            String catLower = category.trim().toLowerCase();
+            if ("promociones".equals(catLower) || "cupones".equals(catLower)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void pushRecentTelemetry(StreamTelemetryEvent telemetry) {

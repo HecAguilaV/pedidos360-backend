@@ -63,6 +63,7 @@ class AnalyticsProcessorServiceTest {
         List<RecomendacionEntity> recs = service.getRecommendationsForUser("client-1");
         assertThat(recs).hasSize(3);
         assertThat(recs.get(0).getItemId()).isEqualTo("PROD-003");
+        assertThat(recs.get(0).getInteractions()).isEqualTo(1L);
         assertThat(recs.get(0).getScore()).isEqualTo(3.0);
         assertThat(recs.get(0).getRankPosition()).isEqualTo(1);
         assertThat(recs.get(1).getItemId()).isEqualTo("PROD-002");
@@ -125,5 +126,54 @@ class AnalyticsProcessorServiceTest {
         assertThat(snapshot.recentEvents()).hasSize(1);
         assertThat(snapshot.recentEvents().get(0).action()).isEqualTo("fraud_alert");
         verify(webSocketHandler, times(1)).broadcast(any(AnalyticsMetricsSnapshot.class));
+    }
+
+    @Test
+    void shouldCapTop3RankByInteractionCountAndExcludeCouponsAndLoadTestUsers() {
+        when(dynamoStore.findInteractionsByClient("client-live")).thenReturn(List.of());
+
+        // 1 purchase on PROD-003 (1 interaction, weight 3.0)
+        service.processInteraction(
+                new InteractionEventDTO("client-live", "PROD-003", "Monitor LG", "Monitores", "purchase", null, 100L),
+                "interacciones-user", 0, 1L, "client-live"
+        );
+        // 4 view clicks on PROD-001 (4 interactions, weight 4.0) -> must climb to #1
+        for (int i = 0; i < 4; i++) {
+            service.processInteraction(
+                    new InteractionEventDTO("client-live", "PROD-001", "Laptop Dell", "Computadores", "view", null, 200L + i),
+                    "interacciones-user", 0, 2L + i, "client-live"
+            );
+        }
+        // Extra distinct products so > 3 products exist
+        service.processInteraction(
+                new InteractionEventDTO("client-live", "PROD-002", "Mouse MX", "Perifericos", "cart", null, 300L),
+                "interacciones-user", 0, 10L, "client-live"
+        );
+        service.processInteraction(
+                new InteractionEventDTO("client-live", "PROD-004", "SSD NVMe", "Almacenamiento", "view", null, 301L),
+                "interacciones-user", 0, 11L, "client-live"
+        );
+        // Coupon event & load-test user event must NEVER appear in storefront Top-3 recommendations
+        service.processInteraction(
+                new InteractionEventDTO("client-live", "COUPON-DUOC10", "Cupón DUOC10", "Promociones", "coupon_apply", 1.5, 302L),
+                "interacciones-user", 0, 12L, "client-live"
+        );
+        service.processInteraction(
+                new InteractionEventDTO("load-user-4", "PROD-999", "Router Load", "Redes", "purchase", 3.0, 303L),
+                "interacciones-user", 0, 13L, "load-user-4"
+        );
+
+        List<RecomendacionEntity> recs = service.getRecommendationsForUser("client-live");
+        assertThat(recs).hasSize(3);
+        assertThat(recs.get(0).getItemId()).isEqualTo("PROD-001");
+        assertThat(recs.get(0).getInteractions()).isEqualTo(4L);
+        assertThat(recs.get(1).getItemId()).isEqualTo("PROD-003");
+        assertThat(recs.get(2).getItemId()).isEqualTo("PROD-002");
+        assertThat(recs).noneMatch(r -> r.getItemId().startsWith("COUPON-") || "PROD-999".equals(r.getItemId()));
+
+        AnalyticsMetricsSnapshot snapshot = service.buildSnapshot();
+        assertThat(snapshot.totalEvents()).isEqualTo(9L);
+        assertThat(snapshot.topProducts()).hasSize(3);
+        assertThat(snapshot.topProducts()).noneMatch(p -> p.itemId().startsWith("COUPON-") || "PROD-999".equals(p.itemId()));
     }
 }

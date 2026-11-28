@@ -13,6 +13,7 @@ public class RecomendacionEntity {
     private String itemName;
     private String category;
     private Double score;
+    private Long interactions;
     private Long updatedAt;
 
     @DynamoDbPartitionKey
@@ -63,6 +64,14 @@ public class RecomendacionEntity {
 
     public void setScore(Double score) {
         this.score = score;
+    }
+
+    public Long getInteractions() {
+        return interactions;
+    }
+
+    public void setInteractions(Long interactions) {
+        this.interactions = interactions;
     }
 
     public Long getUpdatedAt() {
