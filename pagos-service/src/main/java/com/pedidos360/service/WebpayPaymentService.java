@@ -178,14 +178,8 @@ public class WebpayPaymentService {
         pago.setFechaPago(LocalDateTime.now());
         Pago saved = pagoRepository.save(pago);
 
-        String trackedKey = tokenEntityKeys.remove(tokenWs);
-        if (approved) {
-            if (trackedKey != null && !trackedKey.isBlank()) {
-                antifraudService.resetByEntityKey(trackedKey);
-            } else {
-                antifraudService.resetOnSuccessfulPayment(saved.getCliente(), null);
-            }
-        }
+        // Preserve user/card velocity window across approved payments so 4 rapid payments in window still trigger fraud block.
+        tokenEntityKeys.remove(tokenWs);
 
         if (saved.getOrderId() != null && saved.getOrderId() > 0) {
             PagoProcesadoEvent event = new PagoProcesadoEvent(

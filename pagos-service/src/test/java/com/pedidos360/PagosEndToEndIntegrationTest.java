@@ -295,6 +295,68 @@ class PagosEndToEndIntegrationTest {
     }
 
     @Test
+    void shouldBlockUserOnFourthRapidWebpayAttemptWithoutCardNumberEvenWhenEarlierOrdersSucceeded() throws Exception {
+        String rapidUser = "rapid-" + UUID.randomUUID().toString().substring(0, 6) + "@duoc.cl";
+        doNothing().when(rabbitTemplate).convertAndSend(anyString(), anyString(), any(Object.class));
+
+        when(webpayGatewayClient.createTransaction(anyString(), anyString(), anyDouble(), anyString()))
+                .thenAnswer(inv -> new WebpayCreateResult(
+                        "https://webpay3gint.transbank.cl/init",
+                        UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "")
+                ));
+
+        // 3 rapid Webpay checkouts by the SAME user without raw cardNumber -> all 3 initiate + commit OK
+        for (int i = 1; i <= 3; i++) {
+            String initJson = mockMvc.perform(post("/api/v1/pagos/webpay/iniciar")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"orderId\":" + (600 + i) + ",\"clientId\":\"" + rapidUser + "\",\"amount\":19990}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.attemptsInWindow").value(i))
+                    .andReturn().getResponse().getContentAsString();
+            String tok = objectMapper.readTree(initJson).get("token").asText();
+
+            when(webpayGatewayClient.commitTransaction(tok))
+                    .thenReturn(new WebpayCommitResult("AUTHORIZED", 0, "P360-" + (600 + i), rapidUser, 19990.0, "AUTH" + i, "6623", "VN"));
+
+            mockMvc.perform(post("/api/v1/pagos/webpay/commit").param("token_ws", tok))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.approved").value(true));
+        }
+
+        // 4th rapid attempt within the 60s window MUST block the user (CLIENT-<email>) with HTTP 429
+        String blockedBody = mockMvc.perform(post("/api/v1/pagos/webpay/iniciar")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orderId\":604,\"clientId\":\"" + rapidUser + "\",\"amount\":19990}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.blocked").value(true))
+                .andExpect(jsonPath("$.attemptCount").value(4))
+                .andReturn().getResponse().getContentAsString();
+
+        String entityKey = objectMapper.readTree(blockedBody).get("entityKey").asText();
+        assertThat(entityKey).isEqualTo("CLIENT-" + rapidUser);
+        assertThat(estadoRepository.findById(entityKey).orElseThrow().isBloqueado()).isTrue();
+
+        // /antifraude/validar (used by Consola TI "Probar Antifraude (4x)") must also work without cardNumber
+        String burstUser = "burst-" + UUID.randomUUID().toString().substring(0, 6) + "@duoc.cl";
+        for (int i = 1; i <= 3; i++) {
+            mockMvc.perform(post("/api/v1/pagos/antifraude/validar")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"clientId\":\"" + burstUser + "\",\"orderId\":" + (900 + i) + ",\"amount\":29990}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.blocked").value(false))
+                    .andExpect(jsonPath("$.entityKey").value("CLIENT-" + burstUser))
+                    .andExpect(jsonPath("$.attemptsInWindow").value(i));
+        }
+        mockMvc.perform(post("/api/v1/pagos/antifraude/validar")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"clientId\":\"" + burstUser + "\",\"orderId\":904,\"amount\":29990}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.blocked").value(true))
+                .andExpect(jsonPath("$.entityKey").value("CLIENT-" + burstUser))
+                .andExpect(jsonPath("$.attemptCount").value(4));
+    }
+
+    @Test
     void shouldConsumeExternalKafkaPaymentAttemptsBlockVelocityAndRouteCorruptBytesToDlt() throws Exception {
         Map<String, Object> dltProps = KafkaTestUtils.consumerProps(
                 "pagos-dlt-verifier-" + UUID.randomUUID(), "false", embeddedKafkaBroker

@@ -196,7 +196,7 @@ public class WebpayController {
 
     public record AntifraudCheckRequest(
             @NotBlank(message = "El clientId es obligatorio") String clientId,
-            @NotBlank(message = "El numero de tarjeta es obligatorio") String cardNumber,
+            String cardNumber,
             Long orderId,
             BigDecimal amount
     ) {

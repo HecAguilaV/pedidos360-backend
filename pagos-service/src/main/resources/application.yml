@@ -56,7 +56,7 @@ webpay:
 
 antifraud:
   max-attempts: ${ANTIFRAUD_MAX_ATTEMPTS:3}
-  window-seconds: ${ANTIFRAUD_WINDOW_SECONDS:10}
+  window-seconds: ${ANTIFRAUD_WINDOW_SECONDS:60}
   block-minutes: ${ANTIFRAUD_BLOCK_MINUTES:30}
 
 management:
