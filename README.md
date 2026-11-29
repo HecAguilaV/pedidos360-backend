@@ -113,7 +113,7 @@ sequenceDiagram
 
     Cliente->>Pag: POST /api/v1/pagos/webpay/iniciar
     Pag->>Kafka: Emite intento en "payment-attempts"
-    Note over Pag,Kafka: Si misma tarjeta > 3 intentos en 10s -> HTTP 429 + "fraud-alerts"
+    Note over Pag,Kafka: Si usuario/tarjeta > 3 intentos en 60s -> HTTP 429 + "fraud-alerts"
     Pag->>TBK: Crea transacción Webpay Plus
     TBK-->>Cliente: Formulario Webpay y retorno con token_ws
 
@@ -122,7 +122,7 @@ sequenceDiagram
     Pag->>Rabbit: Publica "pago.procesado" (payments.direct.exchange)
     Rabbit->>Ped: Actualiza estado a PAGADO (o PAGO_RECHAZADO)
     Rabbit->>Otros: notifications-service envía Boleta Electrónica SMTP
-    Kafka->>Ana: Procesa eventos clickstream/fraude -> DynamoDB + WebSocket
+    Kafka->>Ana: Procesa eventos clickstream/fraude -> DynamoDB Streams -> Lambda -> AWS WSS
 ```
 
 ---
@@ -138,8 +138,8 @@ El repositorio está estructurado como un proyecto Maven multi-módulo (`com.ped
 | **`carrito-service`** | `8083` | Carrito persistente por usuario, vaciado asíncrono al confirmar orden y emisión de eventos `cart` a Kafka. |
 | **`notifications-service`** | `8084` | Envío de correos HTML vía Gmail SMTP (aviso `PENDIENTE_WEBPAY`, boleta oficial al recibir `pago.procesado` aprobado o rechazo). |
 | **`envios-service`** | `8085` | Generación de guías (`TRACK-2026-XXXXX`), seguimiento público por código y gestión operativa de despachos (`PEDIDO_CONFIRMADO`, `PREPARANDO_PAQUETE`, `EN_TRANSITO`, `ENTREGADO`). |
-| **`pagos-service`** | `8086` | Integración con **Transbank Webpay Plus**, regla antifraude en tiempo real sobre Kafka (`>3` intentos en `10s` → `429`), CRUD administrativo RabbitMQ (`RabbitOpsController`) y pausa/reanudación de listeners. |
-| **`analytics-recommendations-service`** | `8087` | Consumo Kafka de clickstream/fraude, persistencia en **Amazon DynamoDB**, recomendaciones Top-5, dashboard en vivo por **WebSockets (`/ws/analytics`)**, métricas de lag/offsets, prueba de carga y administración de tópicos + inspector `.DLT`. |
+| **`pagos-service`** | `8086` | Integración con **Transbank Webpay Plus**, regla antifraude en tiempo real sobre Kafka (`>3` intentos en `60s` → `429` + `fraud-alerts`), CRUD administrativo RabbitMQ (`RabbitOpsController`) y pausa/reanudación de listeners. |
+| **`analytics-recommendations-service`** | `8087` | Consumo Kafka de clickstream/fraude, persistencia en **Amazon DynamoDB** (que dispara **DynamoDB Streams → Lambda → AWS WebSocket `wss://`**), recomendaciones **Top-3 reales** (excluyendo cupones y carga sintética), métricas de lag/offsets, prueba de carga y administración de tópicos (retención 10 días) + inspector `.DLT`. |
 | **`cupones-service`** | `8088` | Microservicio de cupones v1 (`DUOC10`), consumo en paralelo sobre Kafka (`cupones-retention-group`, `cupones-fraud-group`) y gestión DLQ/DLT. |
 | **`lambda-dual-authorizer`** | AWS Lambda | Función `AuthorizerHandler` (Java 21) para API Gateway HTTP API v2.0 que verifica firma RS256 (JWKS), `iss` y `aud` tanto de **Microsoft Entra ID** como de **AWS Cognito**. |
 
