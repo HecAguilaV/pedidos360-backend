@@ -1,23 +1,26 @@
-# Pedidos360 — Backend (Microservicios Cloud Native)
+# Pedidos360 — Backend (Microservicios Cloud Native — v3.1.1)
 
 > **Repositorio Frontend complementario:** [HecAguilaV/pedidos360-frontend](https://github.com/HecAguilaV/pedidos360-frontend)
 
 Backend distribuido para la plataforma de comercio electrónico y logística **Pedidos360**.
 
-Este proyecto fue desarrollado en un contexto académico (*Desarrollo Cloud Native I* — Duoc UC), pero **construido y desplegado sobre infraestructura real en AWS** (EC2, API Gateway, AWS Lambda, AWS Cognito y Amazon DynamoDB) junto con **Microsoft Entra ID** y la pasarela de pagos **Transbank Webpay Plus** (ambiente de integración). Su objetivo técnico es demostrar en funcionamiento real el desacoplamiento por eventos, tolerancia a fallos en mensajería, seguridad JWT federada y persistencia políglota.
+Este proyecto fue desarrollado en un contexto académico (*Desarrollo Cloud Native I* — Duoc UC), **construido y desplegado sobre infraestructura real en AWS** (EC2, 3 AWS API Gateways separados — Frontend HTTP, Backend HTTP y WebSocket Serverless `wss://` —, AWS Lambda, AWS Cognito y Amazon DynamoDB con Streams) junto con **Microsoft Entra ID** y la pasarela de pagos **Transbank Webpay Plus** (ambiente de integración). Su objetivo técnico es demostrar en funcionamiento real el desacoplamiento por eventos, tolerancia a fallos en mensajería, seguridad JWT federada y persistencia políglota.
 
 ---
 
 ## 1. Stack Tecnológico
 
-- **Lenguaje y Framework:** Java 21, Spring Boot `3.4.3`, Spring Security (`oauth2-resource-server`), Spring Data JPA, Spring AMQP, Spring Kafka, Maven multi-módulo.
-- **Edge & Seguridad Cloud:** AWS API Gateway (HTTP API), AWS Lambda Authorizer (`lambda-dual-authorizer`, Java 21), Microsoft Entra ID (OAuth 2.0 / OIDC para Staff) y AWS Cognito (User Pool para Clientes).
+- **Lenguaje y Framework:** Java 21, Spring Boot `3.4.3`, Spring Security (`oauth2-resource-server`), Spring Data JPA, Spring AMQP, Spring Kafka, Maven multi-módulo (builds Docker glibc `maven:3.9-eclipse-temurin-21`).
+- **Edge & Seguridad Cloud:**
+  - **AWS API Gateway Backend HTTP (`pedidos360-backend-api`, 54 rutas explícitas por método + CORS nativo)** apuntando directo a `:8081-:8088` en EC2.
+  - **AWS Lambda Dual Authorizer (`lambda-dual-authorizer`, Java 21)** validando tokens RS256 de **Microsoft Entra ID** (Staff) y **AWS Cognito** (Clientes).
+  - **AWS API Gateway WebSocket (`pedidos360-websocket-api`, `wss://.../prod`)** + Lambdas `pedidos360-ws-mensajero` y `pedidos360-ws-streams` disparadas por **DynamoDB Streams**.
 - **Bases de Datos (Persistencia Políglota):**
-  - **PostgreSQL 16:** persistencia transaccional (OLTP) de órdenes, catálogo, carrito, pagos, envíos y cupones (en contenedor Docker o Amazon RDS).
-  - **Amazon DynamoDB:** persistencia NoSQL real en AWS (`Pedidos360_Interacciones`, `Pedidos360_Recomendaciones`, `Pedidos360_AlertasFraude`) mediante IAM Role (`LabInstanceProfile`).
+  - **PostgreSQL 16:** persistencia transaccional (OLTP) de órdenes, catálogo, carrito, pagos, envíos y cupones.
+  - **Amazon DynamoDB:** persistencia NoSQL real en AWS (`Pedidos360_Interacciones` + Stream, `Pedidos360_Recomendaciones`, `Pedidos360_AlertasFraude` + Stream y `ConexionesWebSocket`) mediante IAM Role (`LabInstanceProfile`).
 - **Mensajería y Streaming en Alta Disponibilidad (HA):**
   - **RabbitMQ 3 (Clúster de 2 nodos):** coreografía de órdenes y pagos (`TopicExchange` + `DirectExchange`), DLX/DLQ y administración vía API.
-  - **Apache Kafka (`cp-kafka:7.5.0`, Clúster de 3 brokers + 3 Zookeepers):** factor de replicación `3`, `3` particiones por tópico, `Kafka-UI` (`:8090`), WebSockets (`/ws/analytics`) y manejo de errores con tópicos `.DLT`.
+  - **Apache Kafka (`cp-kafka:7.5.0`, Clúster de 3 brokers + 3 Zookeepers, `pedidos360-ha-cluster`):** factor de replicación `3`, `3` particiones por tópico, **retención de 10 días (`864000000` ms)**, `Kafka-UI` (`:8090`) y manejo de errores con tópicos `.DLT`.
 - **Integraciones Externas y Contenedores:** Transbank Webpay Plus (integración), Gmail SMTP (boletas electrónicas en HTML) y Docker Compose (`docker-compose.yml` + overlay `docker-compose.ha.yml`).
 
 ---
@@ -28,53 +31,46 @@ Este proyecto fue desarrollado en un contexto académico (*Desarrollo Cloud Nati
 flowchart TD
     Cliente["Navegador / Angular 22 SPA"]
 
-    subgraph AWS_Edge["Borde, Seguridad e Identidad"]
-        APIGW["AWS API Gateway (HTTP API)"]
-        Lambda["AWS Lambda Dual Authorizer (Java 21)"]
+    subgraph AWS_Edge["Borde AWS (3 API Gateways), Seguridad e Identidad"]
+        APIGW_F["API Gateway Frontend HTTP (m202vrscr7 -> Nginx :80)"]
+        APIGW_B["API Gateway Backend HTTP (0uaxmvlwf2 - 54 rutas)"]
+        APIGW_W["API Gateway WebSocket (gl5nl8079b - wss://.../prod)"]
+        Lambda["Lambda Dual Authorizer (Java 21)"]
+        LambdaWS["Lambdas WebSocket (mensajero + streams)"]
         Entra["Microsoft Entra ID (Staff: Admin / Despachador)"]
         Cognito["AWS Cognito (Clientes)"]
     end
 
-    Nginx["Nginx Reverse Proxy (:80 / :8080)"]
-
-    subgraph MS["Microservicios Spring Boot 3.4.3 (Java 21)"]
+    subgraph MS["Microservicios Spring Boot 3.4.3 (Java 21 en EC2)"]
         MS_Ped["pedidos-service (:8081)"]
         MS_Prod["productos-service (:8082)"]
         MS_Cart["carrito-service (:8083)"]
         MS_Notif["notifications-service (:8084)"]
         MS_Env["envios-service (:8085)"]
-        MS_Pag["pagos-service (:8086) - Webpay & Antifraude"]
-        MS_Ana["analytics-recommendations-service (:8087) - WS & Kafka Admin"]
+        MS_Pag["pagos-service (:8086) - Webpay & Antifraude 60s"]
+        MS_Ana["analytics-recommendations-service (:8087) - Top-3 & Kafka Admin"]
         MS_Cup["cupones-service (:8088) - Cupones v1"]
     end
 
     subgraph Brokers["Mensajería y Streaming HA"]
         Rabbit["RabbitMQ Clúster HA (2 nodos: :5672 / :15672-:15673)"]
-        Kafka["Apache Kafka HA (3 brokers RF=3 + 3 Zookeepers + Kafka-UI :8090)"]
+        Kafka["Apache Kafka HA (3 brokers RF=3, retention 10d + Kafka-UI :8090)"]
     end
 
     subgraph Datos_Externos["Persistencia y Servicios Externos"]
         PG[("PostgreSQL 16 (:5432)")]
-        DDB[("Amazon DynamoDB (3 tablas)")]
+        DDB[("Amazon DynamoDB (4 tablas + Streams NEW_IMAGE)")]
         Webpay["Transbank Webpay Plus (Integración)"]
         SMTP["Gmail SMTP (Boletas HTML)"]
     end
 
-    Cliente -->|HTTPS REST| APIGW
-    Cliente -->|WS /ws/analytics| Nginx
-    APIGW -->|/api/* valida Bearer JWT| Lambda
-    Lambda -.->|JWKS RS256| Entra
-    Lambda -.->|JWKS RS256| Cognito
-    APIGW -->|Proxy HTTP :8080| Nginx
-
-    Nginx -->|/api/v1/pedidos| MS_Ped
-    Nginx -->|/api/v1/productos| MS_Prod
-    Nginx -->|/api/v1/carrito| MS_Cart
-    Nginx -->|/api/v1/notificaciones y /api/email| MS_Notif
-    Nginx -->|/api/v1/envios| MS_Env
-    Nginx -->|/api/v1/pagos| MS_Pag
-    Nginx -->|/api/v1/analytics y /api/v1/kafka| MS_Ana
-    Nginx -->|/api/v1/cupones| MS_Cup
+    Cliente -->|HTTPS SPA| APIGW_F
+    Cliente -->|HTTPS REST + JWT| APIGW_B
+    Cliente <-->|WSS Tiempo Real| APIGW_W
+    APIGW_B -->|Valida Bearer JWT| Lambda
+    Lambda -.->|JWKS RS256| Entra & Cognito
+    APIGW_B -->|Directo :8081-:8088| MS_Ped & MS_Prod & MS_Cart & MS_Notif & MS_Env & MS_Pag & MS_Ana & MS_Cup
+    APIGW_W <--> LambdaWS <--> DDB
 
     MS_Ped & MS_Prod & MS_Cart & MS_Env & MS_Pag & MS_Cup --> PG
     MS_Ana --> DDB
