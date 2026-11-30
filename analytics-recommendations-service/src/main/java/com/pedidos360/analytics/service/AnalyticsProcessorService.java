@@ -30,8 +30,8 @@ public class AnalyticsProcessorService {
     private static final int MAX_RECENT_ITEMS = 15;
     private static final int TOP_LIMIT = 3;
     private static final Comparator<ProductAccumulator> RECOMMENDATION_ORDER =
-            Comparator.comparingLong(ProductAccumulator::interactions).reversed()
-                    .thenComparing(Comparator.comparingDouble(ProductAccumulator::score).reversed())
+            Comparator.comparingLong(ProductAccumulator::lastTimestamp).reversed()
+                    .thenComparing(Comparator.comparingLong(ProductAccumulator::interactions).reversed())
                     .thenComparing(ProductAccumulator::itemId);
 
     private final DynamoDbAnalyticsStore dynamoStore;
@@ -102,14 +102,15 @@ public class AnalyticsProcessorService {
         if (isRecommendationEligible(entity.getClientId(), entity.getItemId(), entity.getCategory(), normalizedAction)) {
             globalProductScores.compute(entity.getItemId(), (id, existing) -> {
                 if (existing == null) {
-                    return new ProductAccumulator(id, entity.getItemName(), entity.getCategory(), 1L, weight);
+                    return new ProductAccumulator(id, entity.getItemName(), entity.getCategory(), 1L, weight, now);
                 }
                 return new ProductAccumulator(
                         id,
                         !isBlank(entity.getItemName()) ? entity.getItemName() : existing.itemName,
                         !isBlank(entity.getCategory()) ? entity.getCategory() : existing.category,
                         existing.interactions + 1L,
-                        existing.score + weight
+                        existing.score + weight,
+                        Math.max(existing.lastTimestamp, now)
                 );
             });
 
@@ -223,18 +224,33 @@ public class AnalyticsProcessorService {
                 continue;
             }
             double w = item.getWeight() != null ? item.getWeight() : 1.0;
+            long itemTs = item.getTimestamp() != null ? item.getTimestamp() : 0L;
             userScores.compute(item.getItemId(), (id, existing) -> {
                 if (existing == null) {
-                    return new ProductAccumulator(id, item.getItemName(), item.getCategory(), 1L, w);
+                    return new ProductAccumulator(id, item.getItemName(), item.getCategory(), 1L, w, itemTs);
                 }
-                return new ProductAccumulator(id, item.getItemName(), item.getCategory(), existing.interactions + 1L, existing.score + w);
+                return new ProductAccumulator(
+                        id,
+                        item.getItemName(),
+                        item.getCategory(),
+                        existing.interactions + 1L,
+                        existing.score + w,
+                        Math.max(existing.lastTimestamp, itemTs)
+                );
             });
         }
 
-        // Merge real storewide interaction counts so every click/cart/purchase counts naturally
+        // Merge recent storewide interactions so the latest activity rises immediately
         for (ProductAccumulator globalItem : globalProductScores.values()) {
             userScores.merge(globalItem.itemId(), globalItem, (existing, global) ->
-                    global.interactions() >= existing.interactions() ? global : existing);
+                    new ProductAccumulator(
+                            existing.itemId(),
+                            global.lastTimestamp() >= existing.lastTimestamp() ? global.itemName() : existing.itemName(),
+                            global.lastTimestamp() >= existing.lastTimestamp() ? global.category() : existing.category(),
+                            Math.max(existing.interactions(), global.interactions()),
+                            Math.max(existing.score(), global.score()),
+                            Math.max(existing.lastTimestamp(), global.lastTimestamp())
+                    ));
         }
 
         List<ProductAccumulator> ranked = userScores.values().stream()
@@ -333,6 +349,12 @@ public class AnalyticsProcessorService {
         return value == null || value.isBlank();
     }
 
-    private record ProductAccumulator(String itemId, String itemName, String category, long interactions, double score) {
+    private record ProductAccumulator(
+            String itemId,
+            String itemName,
+            String category,
+            long interactions,
+            double score,
+            long lastTimestamp) {
     }
 }

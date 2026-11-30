@@ -165,10 +165,11 @@ class AnalyticsProcessorServiceTest {
 
         List<RecomendacionEntity> recs = service.getRecommendationsForUser("client-live");
         assertThat(recs).hasSize(3);
-        assertThat(recs.get(0).getItemId()).isEqualTo("PROD-001");
-        assertThat(recs.get(0).getInteractions()).isEqualTo(4L);
-        assertThat(recs.get(1).getItemId()).isEqualTo("PROD-003");
-        assertThat(recs.get(2).getItemId()).isEqualTo("PROD-002");
+        // Recency-first: latest interacted product (PROD-004 at ts=301) jumps straight to #1
+        assertThat(recs.get(0).getItemId()).isEqualTo("PROD-004");
+        assertThat(recs.get(1).getItemId()).isEqualTo("PROD-002");
+        assertThat(recs.get(2).getItemId()).isEqualTo("PROD-001");
+        assertThat(recs.get(2).getInteractions()).isEqualTo(4L);
         assertThat(recs).noneMatch(r -> r.getItemId().startsWith("COUPON-") || "PROD-999".equals(r.getItemId()));
 
         AnalyticsMetricsSnapshot snapshot = service.buildSnapshot();
