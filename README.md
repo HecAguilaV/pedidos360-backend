@@ -142,6 +142,7 @@ El repositorio está estructurado como un proyecto Maven multi-módulo (`com.ped
 | **`analytics-recommendations-service`** | `8087` | Consumo Kafka de clickstream/fraude, persistencia en **Amazon DynamoDB** (que dispara **DynamoDB Streams → Lambda → AWS WebSocket `wss://`**), recomendaciones **Top-3 reales** (excluyendo cupones y carga sintética), métricas de lag/offsets, prueba de carga y administración de tópicos (retención 10 días) + inspector `.DLT`. |
 | **`cupones-service`** | `8088` | Microservicio de cupones v1 (`DUOC10`), consumo en paralelo sobre Kafka (`cupones-retention-group`, `cupones-fraud-group`) y gestión DLQ/DLT. |
 | **`lambda-dual-authorizer`** | AWS Lambda | Función `AuthorizerHandler` (Java 21) para API Gateway HTTP API v2.0 que verifica firma RS256 (JWKS), `iss` y `aud` tanto de **Microsoft Entra ID** como de **AWS Cognito**. |
+| **`lambda-websocket`** | AWS Lambda | Funciones Python 3.12 (`pedidos360-ws-mensajero` y `pedidos360-ws-streams`) que conectan **DynamoDB Streams** con **AWS API Gateway WebSocket (`wss://`)** y la tabla `ConexionesWebSocket`. |
 
 ---
 

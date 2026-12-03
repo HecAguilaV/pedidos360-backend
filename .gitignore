@@ -65,3 +65,6 @@ frontend/node_modules/
 backend/node_modules/
 frontend/build/
 pedidos360-backend/docs/
+
+# Built AWS Lambda deployment zips
+lambda-websocket/*.zip
