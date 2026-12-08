@@ -48,9 +48,6 @@ public class KafkaConfig {
     @Value("${pedidos360.kafka.retention-ms:900000}")
     private String retentionMs;
 
-    @Value("${pedidos360.kafka.topics.coupons:cupones-eventos}")
-    private String couponsTopic;
-
     @Value("${pedidos360.kafka.topics.interactions:interacciones-user}")
     private String interactionsTopic;
 
@@ -71,16 +68,6 @@ public class KafkaConfig {
         admin.setFatalIfBrokerNotAvailable(false);
         admin.setAutoCreate(adminAutoCreate);
         return admin;
-    }
-
-    @Bean
-    public NewTopic couponsTopic() {
-        return buildTopic(couponsTopic);
-    }
-
-    @Bean
-    public NewTopic couponsDltTopic() {
-        return buildTopic(couponsTopic + ".DLT");
     }
 
     @Bean

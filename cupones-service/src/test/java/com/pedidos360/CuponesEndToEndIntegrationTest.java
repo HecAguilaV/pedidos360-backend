@@ -69,8 +69,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @EmbeddedKafka(
         partitions = 3,
         topics = {
-                "cupones-eventos",
-                "cupones-eventos.DLT",
                 "interacciones-user",
                 "interacciones-user.DLT",
                 "fraud-alerts",
@@ -117,7 +115,7 @@ class CuponesEndToEndIntegrationTest {
         Consumer<String, String> consumer = new DefaultKafkaConsumerFactory<>(
                 consumerProps, new StringDeserializer(), new StringDeserializer()
         ).createConsumer();
-        embeddedKafkaBroker.consumeFromEmbeddedTopics(consumer, "cupones-eventos", "interacciones-user");
+        embeddedKafkaBroker.consumeFromEmbeddedTopics(consumer, "interacciones-user");
 
         try {
             // 1. Valid coupon DUOC10 -> 10% OFF on 10000 = 9000
@@ -132,18 +130,13 @@ class CuponesEndToEndIntegrationTest {
             assertThat(validResp.getBody().descuentoAplicado()).isEqualByComparingTo("1000");
             assertThat(validResp.getBody().montoFinal()).isEqualByComparingTo("9000");
 
-            ConsumerRecords<String, String> records = KafkaTestUtils.getRecords(consumer, Duration.ofSeconds(10), 2);
-            boolean sawCouponEvent = false;
+            ConsumerRecords<String, String> records = KafkaTestUtils.getRecords(consumer, Duration.ofSeconds(10), 1);
             boolean sawInteraction = false;
             for (ConsumerRecord<String, String> rec : records) {
-                if ("cupones-eventos".equals(rec.topic()) && rec.value().contains("CUPON_VALIDADO")) {
-                    sawCouponEvent = true;
-                }
                 if ("interacciones-user".equals(rec.topic()) && rec.value().contains("coupon_apply")) {
                     sawInteraction = true;
                 }
             }
-            assertThat(sawCouponEvent).isTrue();
             assertThat(sawInteraction).isTrue();
 
             // 2. Expired coupon and minimum amount failure

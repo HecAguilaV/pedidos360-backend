@@ -48,9 +48,6 @@ public class CuponesService {
     @Value("${pedidos360.api.version:v1}")
     private String apiVersion;
 
-    @Value("${pedidos360.kafka.topics.coupons:cupones-eventos}")
-    private String couponsTopic;
-
     @Value("${pedidos360.kafka.topics.interactions:interacciones-user}")
     private String interactionsTopic;
 
@@ -174,7 +171,6 @@ public class CuponesService {
         BigDecimal montoFinal = monto.subtract(descuento).max(BigDecimal.ZERO);
 
         String effectiveClient = (clientId != null && !clientId.isBlank()) ? clientId.trim() : "guest";
-        publishCouponEvent("CUPON_VALIDADO", codigo, effectiveClient, cupon.getTipoDescuento().name(), descuento, monto, montoFinal);
         publishInteraction(effectiveClient, codigo);
 
         return new ValidarCuponResponse(
@@ -232,10 +228,6 @@ public class CuponesService {
         if (redencion.getClienteEmail() != null && !redencion.getClienteEmail().isBlank()) {
             clientEngagementCounters.remove(redencion.getClienteEmail().trim().toLowerCase());
         }
-
-        publishCouponEvent("CUPON_REDIMIDO", codigo,
-                redencion.getClienteEmail() != null ? redencion.getClienteEmail() : "cliente",
-                cupon.getTipoDescuento().name(), descuento, montoOriginal, montoFinal);
     }
 
     @Transactional
@@ -341,30 +333,6 @@ public class CuponesService {
         cupon.setUsosMaximos(request.usosMaximos() != null ? request.usosMaximos() : 100);
         cupon.setActivo(request.activo() != null ? request.activo() : true);
         cupon.setFechaExpiracion(request.fechaExpiracion());
-    }
-
-    private void publishCouponEvent(
-            String eventType,
-            String codigo,
-            String clientId,
-            String tipoDescuento,
-            BigDecimal descuento,
-            BigDecimal montoOriginal,
-            BigDecimal montoFinal) {
-        try {
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("eventType", eventType);
-            payload.put("codigo", codigo);
-            payload.put("clientId", clientId);
-            payload.put("tipoDescuento", tipoDescuento);
-            payload.put("descuentoAplicado", descuento);
-            payload.put("montoOriginal", montoOriginal);
-            payload.put("montoFinal", montoFinal);
-            payload.put("timestamp", System.currentTimeMillis());
-            kafkaTemplate.send(couponsTopic, codigo, payload).get(1500, TimeUnit.MILLISECONDS);
-        } catch (Exception ex) {
-            log.warn("No se pudo publicar evento en {} (no bloquea operación): {}", couponsTopic, ex.getMessage());
-        }
     }
 
     private void publishInteraction(String clientId, String codigo) {
