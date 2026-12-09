@@ -1,10 +1,10 @@
-# Pedidos360 — Backend (Microservicios Cloud Native — v3.1.1)
+# Pedidos360 — Backend (Microservicios Cloud Native — v3.2.2)
 
-> **Repositorio Frontend complementario:** [HecAguilaV/pedidos360-frontend](https://github.com/HecAguilaV/pedidos360-frontend)
+> **Hub de Arquitectura e IaC:** [HecAguilaV/Pedidos360](https://github.com/HecAguilaV/Pedidos360) · **Repositorio Frontend:** [HecAguilaV/pedidos360-frontend](https://github.com/HecAguilaV/pedidos360-frontend)
 
-Backend distribuido para la plataforma de comercio electrónico y logística **Pedidos360**.
+Backend distribuido para la plataforma de comercio electrónico y logística **Pedidos360**, desarrollado **individualmente** por **Héctor Águila** ([`@HecAguilaV`](https://github.com/HecAguilaV)) como proyecto semestral (*Desarrollo Cloud Native I* — Duoc UC).
 
-Este proyecto fue desarrollado en un contexto académico (*Desarrollo Cloud Native I* — Duoc UC), **construido y desplegado sobre infraestructura real en AWS** (EC2, 3 AWS API Gateways separados — Frontend HTTP, Backend HTTP y WebSocket Serverless `wss://` —, AWS Lambda, AWS Cognito y Amazon DynamoDB con Streams) junto con **Microsoft Entra ID** y la pasarela de pagos **Transbank Webpay Plus** (ambiente de integración). Su objetivo técnico es demostrar en funcionamiento real el desacoplamiento por eventos, tolerancia a fallos en mensajería, seguridad JWT federada y persistencia políglota.
+La arquitectura fue **construida y probada en vivo sobre AWS Academy** (entorno académico/sandbox de sesiones temporales, no servicio de producción permanente), integrando EC2, 3 AWS API Gateways separados (Frontend HTTP, Backend HTTP con 84 rutas explícitas sin `{proxy+}` y WebSocket Serverless `wss://`), AWS Lambda, AWS Cognito y Amazon DynamoDB con Streams, junto con **Microsoft Entra ID** y **Transbank Webpay Plus** (integración). Las plantillas IaC (Terraform y CloudFormation) y la colección Postman viven en el [hub principal](https://github.com/HecAguilaV/Pedidos360).
 
 ---
 
@@ -12,7 +12,7 @@ Este proyecto fue desarrollado en un contexto académico (*Desarrollo Cloud Nati
 
 - **Lenguaje y Framework:** Java 21, Spring Boot `3.4.3`, Spring Security (`oauth2-resource-server`), Spring Data JPA, Spring AMQP, Spring Kafka, Maven multi-módulo (builds Docker glibc `maven:3.9-eclipse-temurin-21`).
 - **Edge & Seguridad Cloud:**
-  - **AWS API Gateway Backend HTTP (`pedidos360-backend-api`, 54 rutas explícitas por método + CORS nativo)** apuntando directo a `:8081-:8088` en EC2.
+  - **AWS API Gateway Backend HTTP (`pedidos360-backend-api`, 84 rutas explícitas por método sin `{proxy+}` + CORS nativo)** apuntando directo a `:8081-:8088` en EC2.
   - **AWS Lambda Dual Authorizer (`lambda-dual-authorizer`, Java 21)** validando tokens RS256 de **Microsoft Entra ID** (Staff) y **AWS Cognito** (Clientes).
   - **AWS API Gateway WebSocket (`pedidos360-websocket-api`, `wss://.../prod`)** + Lambdas `pedidos360-ws-mensajero` y `pedidos360-ws-streams` disparadas por **DynamoDB Streams**.
 - **Bases de Datos (Persistencia Políglota):**
@@ -32,9 +32,9 @@ flowchart TD
     Cliente["Navegador / Angular 22 SPA"]
 
     subgraph AWS_Edge["Borde AWS (3 API Gateways), Seguridad e Identidad"]
-        APIGW_F["API Gateway Frontend HTTP (m202vrscr7 -> Nginx :80)"]
-        APIGW_B["API Gateway Backend HTTP (0uaxmvlwf2 - 54 rutas)"]
-        APIGW_W["API Gateway WebSocket (gl5nl8079b - wss://.../prod)"]
+        APIGW_F["API Gateway Frontend HTTP (SPA -> Nginx :80)"]
+        APIGW_B["API Gateway Backend HTTP (84 rutas explícitas)"]
+        APIGW_W["API Gateway WebSocket (wss://.../prod)"]
         Lambda["Lambda Dual Authorizer (Java 21)"]
         LambdaWS["Lambdas WebSocket (mensajero + streams)"]
         Entra["Microsoft Entra ID (Staff: Admin / Despachador)"]
@@ -83,7 +83,7 @@ flowchart TD
     MS_Pag -->|pago.procesado| Rabbit
     Rabbit -->|Confirma pago| MS_Ped & MS_Notif
 
-    MS_Prod & MS_Cart & MS_Ped & MS_Cup -->|interacciones-user, cupones-eventos| Kafka
+    MS_Prod & MS_Cart & MS_Ped & MS_Cup -->|interacciones-user| Kafka
     MS_Pag -->|payment-attempts, fraud-alerts| Kafka
     Kafka -->|Consumo tiempo real y .DLT| MS_Ana & MS_Cup
 ```
@@ -156,7 +156,6 @@ El repositorio está estructurado como un proyecto Maven multi-módulo (`com.ped
 - **Tópicos principales (`3` particiones, `replication-factor = 3`):**
   - `interacciones-user` (consumido en paralelo por `analytics-recommendations-service` y `cupones-service` mediante distintos *consumer groups*).
   - `payment-attempts` y `fraud-alerts` (detección antifraude y persistencia en `Pedidos360_AlertasFraude`).
-  - `cupones-eventos` (retención y trazabilidad de promociones).
 - **Tolerancia a errores:** deserialización segura (`ErrorHandlingDeserializer`), reintentos con `ExponentialBackOffWithMaxRetries(2)` y publicación automática en tópicos `.DLT` inspeccionables/reprocesables desde la Consola TI.
 
 ---
